@@ -3,8 +3,8 @@ package logger
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"go.uber.org/zap"
+	"math/big"
 	"sync"
 	"time"
 )
@@ -22,9 +22,9 @@ type RedactLogger struct {
 func NewRedactLogger(opts ...zap.Option) *RedactLogger {
 	logger, _ := zap.NewDevelopment()
 	return &RedactLogger{
-		Logger:      logger,
+		Logger:        logger,
 		correlationID: "",
-		escrowID:    0,
+		escrowID:      0,
 	}
 }
 
@@ -66,9 +66,9 @@ func (rl *RedactLogger) With(fields ...zap.Field) *RedactLogger {
 	defer rl.loggerMu.Unlock()
 
 	return &RedactLogger{
-		Logger:      rl.Logger.With(fields...),
+		Logger:        rl.Logger.With(fields...),
 		correlationID: rl.correlationID,
-		escrowID:    rl.escrowID,
+		escrowID:      rl.escrowID,
 	}
 }
 
@@ -89,7 +89,7 @@ func (rl *RedactLogger) EscrowID() uint64 {
 // Scalar creates a zap.Field from a scalar interface value.
 func Scalar(key string, val interface{}) zap.Field {
 	return zap.Field{
-		Key: key,
+		Key:       key,
 		Interface: val,
 	}
 }

@@ -2,8 +2,8 @@ package keeper
 
 import (
 	"bytes"
-	"encoding/binary"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,16 +22,16 @@ import (
 // Keeper is an autonomous routine that periodically queries for expired escrows
 // and submits claim_refund transactions to Soroban on behalf of beneficiaries.
 type Keeper struct {
-	rpcURL       string
-	contractID   string
-	eventStore   store.IdempotencyStore
-	signer       Signer
-	cycleInterval time.Duration
+	rpcURL                 string
+	contractID             string
+	eventStore             store.IdempotencyStore
+	signer                 Signer
+	cycleInterval          time.Duration
 	maxSubmissionsPerCycle int
-	logger       *slog.Logger
-	metrics      *telemetry.Metrics
-	tracer       trace.Tracer
-	shutdown     chan struct{}
+	logger                 *slog.Logger
+	metrics                *telemetry.Metrics
+	tracer                 trace.Tracer
+	shutdown               chan struct{}
 }
 
 // Signer defines the interface for signing Soroban transactions.
@@ -55,16 +55,16 @@ type EscrowState struct {
 // NewKeeper creates a new Keeper instance.
 func NewKeeper(rpcURL, contractID string, eventStore store.IdempotencyStore, signer Signer, options ...KeeperOption) *Keeper {
 	k := &Keeper{
-		rpcURL:          rpcURL,
-		contractID:      contractID,
-		eventStore:      eventStore,
-		signer:          signer,
-		cycleInterval:   30 * time.Second,
+		rpcURL:                 rpcURL,
+		contractID:             contractID,
+		eventStore:             eventStore,
+		signer:                 signer,
+		cycleInterval:          30 * time.Second,
 		maxSubmissionsPerCycle: 5,
-		shutdown:        make(chan struct{}),
-		logger:          slog.New(slog.NewJSONHandler(os.Stderr, nil)),
-		metrics:         telemetry.NewMetrics(),
-		tracer:          otel.Tracer("soroban-anchor-gate/keeper"),
+		shutdown:               make(chan struct{}),
+		logger:                 slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+		metrics:                telemetry.NewMetrics(),
+		tracer:                 otel.Tracer("soroban-anchor-gate/keeper"),
 	}
 
 	for _, opt := range options {
@@ -181,10 +181,10 @@ func decodeEventPayload(eventID string) (*eventPayloadDetails, error) {
 }
 
 type eventPayloadDetails struct {
-	UnlockTime   int64
-	EscrowID     uint64
+	UnlockTime     int64
+	EscrowID       uint64
 	ProfileHashHex string
-	PayoutAmount *big.Int
+	PayoutAmount   *big.Int
 }
 
 // claimRefund constructs, signs, and submits a claim_refund transaction for the given escrow.
@@ -275,7 +275,7 @@ func (k *Keeper) buildClaimRefundTransaction(escrow *EscrowState, latestLedger u
 
 	// ScvU64: discriminator 5 + 8 bytes
 	// ScvVec wrapper with 1 element: discriminator 16 + 4-byte length + 1 element
-	vecDisc := []byte{0x10, 0x00, 0x00, 0x00} // ScvVec discriminator
+	vecDisc := []byte{0x10, 0x00, 0x00, 0x00}  // ScvVec discriminator
 	vecLen := []byte{0x00, 0x00, 0x00, 0x01}   // 1 element
 	elemDisc := []byte{0x05, 0x00, 0x00, 0x00} // ScvU64 discriminator
 

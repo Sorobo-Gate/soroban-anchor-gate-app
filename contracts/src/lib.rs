@@ -2508,12 +2508,44 @@ impl EscrowGate {
 
     // ── Issue #48: Cryptographic KYC attestation ─────────────────────────────
 
-    /// Record a KYC attestation for `user` signed by `oracle_pubkey`.
+    /// Admin registers or revokes a trusted KYC oracle Ed25519 public key.
+    pub fn register_kyc_oracle(
+        env: Env,
+        caller: Address,
+        oracle_pubkey: BytesN<32>,
+        trusted: bool,
+    ) -> Result<(), EscrowError> {
+        caller.require_auth();
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
+        if !Self::check_is_admin(&env, &caller) {
+            return Err(EscrowError::Unauthorized);
+        }
+
+        let key = DataKey::TrustedKycOracle(oracle_pubkey.clone());
+        if trusted {
+            env.storage().instance().set(&key, &true);
+        } else {
+            env.storage().instance().remove(&key);
+        }
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_EXTEND_TTL_THRESHOLD, INSTANCE_EXTEND_TTL_AMOUNT);
+
+        env.events().publish(
+            (Symbol::new(&env, "kyc_oracle_updated"), caller),
+            (oracle_pubkey, trusted),
+        );
+        Ok(())
+    }
+
+    /// Record a KYC attestation for `user` signed by a trusted `oracle_pubkey`.
     ///
     /// The `signature` must be a valid Ed25519 signature over
     /// `profile_hash || timestamp_bytes` where `timestamp_bytes` is the
     /// little-endian u64 encoding of `attested_at`.
-    /// Attestations older than 24 hours are rejected.
+    /// Rejects untrusted oracles, future timestamps, stale replays, and attestations older than 24h.
     pub fn verify_kyc_attestation(
         env: Env,
         user: Address,
@@ -2522,10 +2554,34 @@ impl EscrowGate {
         signature: BytesN<64>,
         oracle_pubkey: BytesN<32>,
     ) -> Result<(), EscrowError> {
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
+        user.require_auth();
+
+        let is_trusted_oracle = env
+            .storage()
+            .instance()
+            .get(&DataKey::TrustedKycOracle(oracle_pubkey.clone()))
+            .unwrap_or(false);
+        if !is_trusted_oracle {
+            return Err(EscrowError::Unauthorized);
+        }
+
         let now = env.ledger().timestamp();
         const MAX_AGE_SECS: u64 = 86_400;
-        if now > attested_at && now - attested_at > MAX_AGE_SECS {
+        if attested_at > now {
+            return Err(EscrowError::InvalidKycSignature);
+        }
+        if now - attested_at > MAX_AGE_SECS {
             return Err(EscrowError::KycAttestationExpired);
+        }
+
+        let key = DataKey::KycAttestation(user.clone());
+        if let Some(existing) = env.storage().persistent().get::<_, KycAttestation>(&key) {
+            if attested_at <= existing.attested_at {
+                return Err(EscrowError::KycAttestationExpired);
+            }
         }
 
         // Build message: profile_hash (32 bytes) || attested_at as little-endian u64 (8 bytes).
@@ -2547,9 +2603,12 @@ impl EscrowGate {
             oracle_pubkey: oracle_pubkey.clone(),
             attested_at,
         };
-        env.storage()
-            .persistent()
-            .set(&DataKey::KycAttestation(user.clone()), &attestation);
+        env.storage().persistent().set(&key, &attestation);
+        env.storage().persistent().extend_ttl(
+            &key,
+            PERSISTENT_EXTEND_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TTL_AMOUNT,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "kyc_verified"), user),
@@ -2570,14 +2629,18 @@ impl EscrowGate {
 
     /// Declare a swap route for an escrow's initial token leg.
     ///
-    /// This records the route parameters on-chain so that the anchor relayer
-    /// can invoke the DEX router and lock the resulting token balance.
+    /// Only the escrow payer or an admin may set the swap route.
     /// Slippage is enforced by asserting `min_return_amount > 0`.
     pub fn declare_swap_route(
         env: Env,
+        caller: Address,
         escrow_id: u64,
         route: SwapRoute,
     ) -> Result<(), EscrowError> {
+        caller.require_auth();
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
         if route.min_return_amount <= 0 {
             return Err(EscrowError::SlippageExceeded);
         }
@@ -2589,22 +2652,20 @@ impl EscrowGate {
             .persistent()
             .get(&DataKey::Escrow(escrow_id))
             .ok_or(EscrowError::EscrowNotFound)?;
+        if caller != record.payer && !Self::check_is_admin(&env, &caller) {
+            return Err(EscrowError::Unauthorized);
+        }
         if record.status != EscrowStatus::Funded {
             return Err(EscrowError::InvalidStatus);
         }
 
-        // Store the route keyed by escrow_id using the existing storage pattern.
-        // We reuse the EscrowTerms slot convention: a DataKey variant per concern.
-        env.storage()
-            .persistent()
-            .set(&DataKey::RateDispute(escrow_id), &route);
-        env.storage()
-            .persistent()
-            .extend_ttl(
-                &DataKey::RateDispute(escrow_id),
-                PERSISTENT_EXTEND_TTL_THRESHOLD,
-                PERSISTENT_EXTEND_TTL_AMOUNT,
-            );
+        let swap_key = DataKey::SwapRoute(escrow_id);
+        env.storage().persistent().set(&swap_key, &route);
+        env.storage().persistent().extend_ttl(
+            &swap_key,
+            PERSISTENT_EXTEND_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TTL_AMOUNT,
+        );
 
         env.events().publish(
             (Symbol::new(&env, "swap_route_set"), escrow_id),
@@ -2617,57 +2678,71 @@ impl EscrowGate {
     pub fn get_swap_route(env: Env, escrow_id: u64) -> Result<SwapRoute, EscrowError> {
         env.storage()
             .persistent()
-            .get(&DataKey::RateDispute(escrow_id))
+            .get(&DataKey::SwapRoute(escrow_id))
             .ok_or(EscrowError::SwapFailed)
     }
 
     // ── Issue #66: Dynamic deposit collateralisation for untrusted anchors ────
 
     /// Stake tokens as anchor collateral. The caller (anchor) transfers
-    /// `amount` to the contract and the staked balance is recorded.
+    /// `amount` to the contract and the staked balance is bound to `token`.
     pub fn anchor_stake(
         env: Env,
         anchor: Address,
         token: Address,
         amount: i128,
     ) -> Result<(), EscrowError> {
+        let _guard = ReentrancyGuard::enter(&env)?;
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
         if amount <= 0 {
             return Err(EscrowError::ZeroAmount);
         }
         anchor.require_auth();
 
-        let token_client = token::Client::new(&env, &token);
-        token_client.transfer(&anchor, &env.current_contract_address(), &amount);
+        if !Self::is_token_whitelisted(env.clone(), token.clone()) {
+            return Err(EscrowError::TokenNotWhitelisted);
+        }
 
-        let prev: AnchorStake = env
-            .storage()
-            .persistent()
-            .get(&DataKey::AnchorStake(anchor.clone()))
-            .unwrap_or(AnchorStake {
-                amount: 0,
-                staked_at: env.ledger().timestamp(),
-            });
+        let stake_key = DataKey::AnchorStake(anchor.clone());
+        let time_key = DataKey::AnchorStakeTime(anchor.clone());
+        let now = env.ledger().timestamp();
+
+        let prev: Option<AnchorStake> = env.storage().persistent().get(&stake_key);
+        let new_amount = match prev {
+            Some(existing) => {
+                if existing.token != token {
+                    return Err(EscrowError::Unauthorized);
+                }
+                existing
+                    .amount
+                    .checked_add(amount)
+                    .ok_or(EscrowError::ArithmeticOverflow)?
+            }
+            None => amount,
+        };
 
         let updated = AnchorStake {
-            amount: prev
-                .amount
-                .checked_add(amount)
-                .ok_or(EscrowError::ArithmeticOverflow)?,
-            staked_at: env.ledger().timestamp(),
+            token: token.clone(),
+            amount: new_amount,
+            staked_at: now,
         };
-        env.storage()
-            .persistent()
-            .set(&DataKey::AnchorStake(anchor.clone()), &updated);
-        env.storage()
-            .persistent()
-            .extend_ttl(
-                &DataKey::AnchorStake(anchor.clone()),
-                PERSISTENT_EXTEND_TTL_THRESHOLD,
-                PERSISTENT_EXTEND_TTL_AMOUNT,
-            );
-        env.storage()
-            .persistent()
-            .set(&DataKey::AnchorStakeTime(anchor.clone()), &env.ledger().timestamp());
+        env.storage().persistent().set(&stake_key, &updated);
+        env.storage().persistent().extend_ttl(
+            &stake_key,
+            PERSISTENT_EXTEND_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TTL_AMOUNT,
+        );
+        env.storage().persistent().set(&time_key, &now);
+        env.storage().persistent().extend_ttl(
+            &time_key,
+            PERSISTENT_EXTEND_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TTL_AMOUNT,
+        );
+
+        let token_client = token::Client::new(&env, &token);
+        token_client.transfer(&anchor, &env.current_contract_address(), &amount);
 
         env.events()
             .publish((Symbol::new(&env, "anchor_staked"), anchor), amount);
@@ -2683,66 +2758,94 @@ impl EscrowGate {
         token: Address,
         slash_recipient: Address,
     ) -> Result<(), EscrowError> {
+        let _guard = ReentrancyGuard::enter(&env)?;
         caller.require_auth();
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
         if !Self::check_is_admin(&env, &caller) {
             return Err(EscrowError::Unauthorized);
         }
+        if slash_amount <= 0 {
+            return Err(EscrowError::ZeroAmount);
+        }
 
+        let stake_key = DataKey::AnchorStake(anchor.clone());
         let mut stake: AnchorStake = env
             .storage()
             .persistent()
-            .get(&DataKey::AnchorStake(anchor.clone()))
+            .get(&stake_key)
             .ok_or(EscrowError::NoStakeFound)?;
 
+        if stake.token != token {
+            return Err(EscrowError::Unauthorized);
+        }
         if stake.amount < slash_amount {
             return Err(EscrowError::InsufficientStake);
         }
 
-        stake.amount -= slash_amount;
-        env.storage()
-            .persistent()
-            .set(&DataKey::AnchorStake(anchor.clone()), &stake);
+        stake.amount = stake
+            .amount
+            .checked_sub(slash_amount)
+            .ok_or(EscrowError::ArithmeticOverflow)?;
+        env.storage().persistent().set(&stake_key, &stake);
+        env.storage().persistent().extend_ttl(
+            &stake_key,
+            PERSISTENT_EXTEND_TTL_THRESHOLD,
+            PERSISTENT_EXTEND_TTL_AMOUNT,
+        );
 
         let token_client = token::Client::new(&env, &token);
-        token_client.transfer(&env.current_contract_address(), &slash_recipient, &slash_amount);
-
-        env.events().publish(
-            (Symbol::new(&env, "anchor_slashed"), anchor),
-            slash_amount,
+        token_client.transfer(
+            &env.current_contract_address(),
+            &slash_recipient,
+            &slash_amount,
         );
+
+        env.events()
+            .publish((Symbol::new(&env, "anchor_slashed"), anchor), slash_amount);
         Ok(())
     }
 
     /// Anchor withdraws staked tokens after the 14-day inactivity cooldown.
-    pub fn anchor_unstake(
-        env: Env,
-        anchor: Address,
-        token: Address,
-    ) -> Result<i128, EscrowError> {
+    pub fn anchor_unstake(env: Env, anchor: Address, token: Address) -> Result<i128, EscrowError> {
+        let _guard = ReentrancyGuard::enter(&env)?;
         anchor.require_auth();
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
 
+        let stake_key = DataKey::AnchorStake(anchor.clone());
         let stake: AnchorStake = env
             .storage()
             .persistent()
-            .get(&DataKey::AnchorStake(anchor.clone()))
+            .get(&stake_key)
             .ok_or(EscrowError::NoStakeFound)?;
+
+        if stake.token != token {
+            return Err(EscrowError::Unauthorized);
+        }
 
         const COOLDOWN_SECS: u64 = 14 * 24 * 3600;
         let now = env.ledger().timestamp();
-        if now < stake.staked_at + COOLDOWN_SECS {
+        let cooldown_end = stake
+            .staked_at
+            .checked_add(COOLDOWN_SECS)
+            .ok_or(EscrowError::ArithmeticOverflow)?;
+        if now < cooldown_end {
             return Err(EscrowError::StakeCooldownNotMet);
         }
 
         let amount = stake.amount;
-        env.storage()
-            .persistent()
-            .remove(&DataKey::AnchorStake(anchor.clone()));
+        env.storage().persistent().remove(&stake_key);
         env.storage()
             .persistent()
             .remove(&DataKey::AnchorStakeTime(anchor.clone()));
 
-        let token_client = token::Client::new(&env, &token);
-        token_client.transfer(&env.current_contract_address(), &anchor, &amount);
+        if amount > 0 {
+            let token_client = token::Client::new(&env, &token);
+            token_client.transfer(&env.current_contract_address(), &anchor, &amount);
+        }
 
         env.events()
             .publish((Symbol::new(&env, "anchor_unstaked"), anchor), amount);

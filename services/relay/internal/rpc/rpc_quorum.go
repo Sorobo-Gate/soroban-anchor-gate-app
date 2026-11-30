@@ -6,26 +6,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"log/slog"
+	"net/http"
 	"time"
 )
 
 // EventFilter represents an RPC event filter.
 type EventFilter struct {
-	Type        string   `json:"type"`
-	ContractIDs []string `json:"contractIds,omitempty"`
+	Type        string     `json:"type"`
+	ContractIDs []string   `json:"contractIds,omitempty"`
 	Topics      [][]string `json:"topics,omitempty"`
 }
 
 // EventItem represents a single event item from RPC getEvents response.
 type EventItem struct {
-	ID                       string   `json:"id"`
-	Type                     string   `json:"type"`
-	Ledger                   uint32   `json:"ledger"`
-	LedgerClosedAt           string   `json:"ledgerClosedAt"`
-	ContractID               string   `json:"contractId"`
-	Topic                    []string `json:"topic"`
+	ID                       string     `json:"id"`
+	Type                     string     `json:"type"`
+	Ledger                   uint32     `json:"ledger"`
+	LedgerClosedAt           string     `json:"ledgerClosedAt"`
+	ContractID               string     `json:"contractId"`
+	Topic                    []string   `json:"topic"`
 	Value                    EventValue `json:"value"`
 	InSuccessfulContractCall bool       `json:"inSuccessfulContractCall"`
 }

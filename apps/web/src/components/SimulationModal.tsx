@@ -48,6 +48,14 @@ export const ESCROW_CONTRACT_ERRORS: Record<number, { name: string; explanation:
   28: { name: "InvalidPreimage", explanation: "The supplied preimage does not match this escrow's hashlock, so the release cannot proceed." },
   29: { name: "HashlockNotSet", explanation: "This escrow has no hashlock configured, so hashlock release is unavailable." },
   30: { name: "SecondaryBeneficiaryNotFound", explanation: "The escrow's secondary beneficiary could not be found, so fallback routing cannot be applied." },
+  31: { name: "InvalidKycSignature", explanation: "The KYC oracle signature or timestamp failed cryptographic verification." },
+  32: { name: "KycAttestationExpired", explanation: "This KYC attestation has expired and must be re-verified." },
+  33: { name: "KycNotVerified", explanation: "No valid on-chain KYC attestation was found for this account." },
+  34: { name: "SwapFailed", explanation: "The cross-currency swap route is missing or invalid for this escrow." },
+  35: { name: "SlippageExceeded", explanation: "The swap route's minimum return amount is invalid or slippage bounds were exceeded." },
+  36: { name: "InsufficientStake", explanation: "The anchor does not have enough staked collateral to cover this operation." },
+  37: { name: "StakeCooldownNotMet", explanation: "The 14-day collateral cooldown period has not elapsed yet." },
+  38: { name: "NoStakeFound", explanation: "No active collateral stake record exists for this anchor." },
 };
 
 /** Explanations for Soroban host error categories (`Error(<Type>, <Code>)`). */

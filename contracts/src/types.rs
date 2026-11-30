@@ -154,6 +154,9 @@ pub enum DataKey {
     SettlementProposal(u64),
     // Cryptographic KYC attestation (Issue 48)
     KycAttestation(Address),
+    TrustedKycOracle(BytesN<32>),
+    // Cross-currency atomic swap bridge (Issue 49)
+    SwapRoute(u64),
     // Dynamic anchor collateralisation (Issue 66)
     AnchorStake(Address),
     AnchorStakeTime(Address),
@@ -181,6 +184,7 @@ pub struct SwapRoute {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnchorStake {
+    pub token: Address,
     pub amount: i128,
     pub staked_at: u64,
 }

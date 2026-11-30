@@ -3898,3 +3898,151 @@ fn test_secondary_beneficiary_authentication_boundaries() {
     );
     assert_eq!(token_client.balance(&secondary), 5_000);
 }
+
+#[test]
+fn test_kyc_oracle_trust_and_timestamp_validation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, admin, treasury, payer, _, _, _, _) = setup_test_env(&env, 1_000);
+    let rogue = Address::generate(&env);
+    client.init(&admin, &treasury, &0);
+    env.ledger().with_mut(|l| l.timestamp = 100_000);
+
+    let oracle_pk = BytesN::from_array(&env, &[7u8; 32]);
+    let profile_hash = BytesN::from_array(&env, &[8u8; 32]);
+    let sig = BytesN::from_array(&env, &[9u8; 64]);
+
+    // Non-admin cannot register KYC oracle
+    assert_eq!(
+        client.try_register_kyc_oracle(&rogue, &oracle_pk, &true),
+        Err(Ok(EscrowError::Unauthorized))
+    );
+
+    // Untrusted oracle attestation is rejected
+    assert_eq!(
+        client.try_verify_kyc_attestation(&payer, &profile_hash, &100_000, &sig, &oracle_pk),
+        Err(Ok(EscrowError::Unauthorized))
+    );
+
+    // Admin registers trusted oracle
+    client.register_kyc_oracle(&admin, &oracle_pk, &true);
+
+    // Future-dated attestation is rejected
+    assert_eq!(
+        client.try_verify_kyc_attestation(&payer, &profile_hash, &100_001, &sig, &oracle_pk),
+        Err(Ok(EscrowError::InvalidKycSignature))
+    );
+
+    // Expired (> 24h) attestation is rejected
+    assert_eq!(
+        client.try_verify_kyc_attestation(&payer, &profile_hash, &10_000, &sig, &oracle_pk),
+        Err(Ok(EscrowError::KycAttestationExpired))
+    );
+}
+
+#[test]
+fn test_swap_route_authorization_and_isolation() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _, admin, treasury, payer, beneficiary, anchor, token_client, _) =
+        setup_test_env(&env, 10_000);
+    let rogue = Address::generate(&env);
+    let router = Address::generate(&env);
+    let token2 = Address::generate(&env);
+    client.init(&admin, &treasury, &0);
+
+    let escrow_id = client.create_escrow(
+        &payer,
+        &beneficiary,
+        &token_client.address,
+        &5_000,
+        &BytesN::from_array(&env, &[51u8; 32]),
+        &100,
+    );
+
+    let route = SwapRoute {
+        router,
+        token_path: vec![&env, token_client.address.clone(), token2],
+        min_return_amount: 4_900,
+    };
+
+    // Unauthorized caller cannot hijack swap route
+    assert_eq!(
+        client.try_declare_swap_route(&rogue, &escrow_id, &route),
+        Err(Ok(EscrowError::Unauthorized))
+    );
+
+    // Payer sets swap route cleanly without colliding with RateDispute
+    client.declare_swap_route(&payer, &escrow_id, &route);
+    assert_eq!(client.get_swap_route(&escrow_id), route);
+
+    // Escrow remains unaffected and releasable (no storage corruption)
+    env.ledger().with_mut(|l| l.timestamp += 1);
+    client.release_to_anchor(&escrow_id, &payer, &anchor);
+    assert_eq!(
+        client.get_escrow(&escrow_id).status,
+        EscrowStatus::Disbursed
+    );
+}
+
+#[test]
+fn test_anchor_stake_cross_token_drain_and_slash_guards_blocked() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, contract_id, admin, treasury, payer, beneficiary, anchor, real_token, _) =
+        setup_test_env(&env, 10_000);
+    client.init(&admin, &treasury, &0);
+
+    // Contract holds real_token from an active escrow
+    client.create_escrow(
+        &payer,
+        &beneficiary,
+        &real_token.address,
+        &5_000,
+        &BytesN::from_array(&env, &[61u8; 32]),
+        &1_000,
+    );
+
+    // Second token ("fake" or distinct token) minted to anchor
+    let fake_admin = Address::generate(&env);
+    let fake_contract = env.register_stellar_asset_contract_v2(fake_admin);
+    let fake_token = TokenClient::new(&env, &fake_contract.address());
+    StellarAssetClient::new(&env, &fake_contract.address()).mint(&anchor, &5_000);
+
+    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    client.anchor_stake(&anchor, &fake_token.address, &2_000);
+    assert_eq!(client.get_anchor_stake(&anchor).token, fake_token.address);
+
+    // Negative / zero slash rejected; cross-token slash rejected
+    assert_eq!(
+        client.try_slash_anchor_stake(&admin, &anchor, &0, &fake_token.address, &treasury),
+        Err(Ok(EscrowError::ZeroAmount))
+    );
+    assert_eq!(
+        client.try_slash_anchor_stake(&admin, &anchor, &-100, &fake_token.address, &treasury),
+        Err(Ok(EscrowError::ZeroAmount))
+    );
+    assert_eq!(
+        client.try_slash_anchor_stake(&admin, &anchor, &500, &real_token.address, &treasury),
+        Err(Ok(EscrowError::Unauthorized))
+    );
+
+    // Cooldown enforced
+    assert_eq!(
+        client.try_anchor_unstake(&anchor, &fake_token.address),
+        Err(Ok(EscrowError::StakeCooldownNotMet))
+    );
+
+    // Advance past 14-day cooldown; attempting to unstake real_token MUST fail!
+    env.ledger().with_mut(|l| l.timestamp += 14 * 24 * 3600 + 1);
+    assert_eq!(
+        client.try_anchor_unstake(&anchor, &real_token.address),
+        Err(Ok(EscrowError::Unauthorized))
+    );
+    assert_eq!(real_token.balance(&contract_id), 5_000);
+
+    // Unstaking the actual staked token succeeds
+    let returned = client.anchor_unstake(&anchor, &fake_token.address);
+    assert_eq!(returned, 2_000);
+    assert_eq!(fake_token.balance(&anchor), 5_000);
+}

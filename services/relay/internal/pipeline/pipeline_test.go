@@ -61,7 +61,10 @@ func TestPipelinePerEscrowOrdering(t *testing.T) {
 	const eventsPerEscrow = 20
 
 	// Track per-escrow sequence; wrap in mutex because we're checking from test goroutine.
-	type record struct{ mu sync.Mutex; seq []int }
+	type record struct {
+		mu  sync.Mutex
+		seq []int
+	}
 	records := make([]record, numEscrows)
 	seqCounter := make([]atomic.Int64, numEscrows)
 
