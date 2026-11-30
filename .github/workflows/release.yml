@@ -187,7 +187,7 @@ jobs:
 
       - name: Cache Cargo registry and build output
         if: steps.version.outputs.skip != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
