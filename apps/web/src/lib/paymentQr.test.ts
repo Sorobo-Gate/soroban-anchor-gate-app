@@ -362,4 +362,66 @@ describe("<PaymentQR /> rendering", () => {
     assert.ok(!html.includes("<svg data-testid=\"payment-qr-svg\""));
     assert.ok(!html.includes("payment-qr-svg"));
   });
+
+  test("handles zero, empty, whitespace, and trailing-decimal amounts gracefully without rendering QR", () => {
+    for (const badAmount of ["", "   ", "0", "0.00", "0.", "12.", ".5"]) {
+      const model = buildPaymentQrModel({ destination: DEST, amount: badAmount });
+      assert.strictEqual(model.ok, false, `expected amount "${badAmount}" to fail gracefully`);
+      const html = renderToStaticMarkup(React.createElement(PaymentQR, { destination: DEST, amount: badAmount }));
+      assert.ok(html.includes('role="alert"'), `expected alert role for amount "${badAmount}"`);
+      assert.ok(!html.includes("payment-qr-svg"), `must not render QR SVG for amount "${badAmount}"`);
+    }
+  });
+
+  test("validates G... destination before rendering QR canvas", () => {
+    for (const badDest of ["", "   ", "GBADADDRESS", "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"]) {
+      const html = renderToStaticMarkup(React.createElement(PaymentQR, { destination: badDest, amount: "10" }));
+      assert.ok(html.includes('role="alert"'), `expected alert role for destination "${badDest}"`);
+      assert.ok(!html.includes("payment-qr-svg"), `must not render QR SVG for destination "${badDest}"`);
+    }
+  });
+});
+
+describe("whitespace and URL-encoding edge cases (#335)", () => {
+  test("normalizeAmount rejects whitespace-only strings with a clear required error", () => {
+    for (const empty of ["", "   ", "\t\n"]) {
+      assert.throws(() => normalizeAmount(empty), /required/);
+    }
+    assert.strictEqual(normalizeAmount("\t 0012.3400 \n"), "12.34");
+  });
+
+  test("omits whitespace-only optional memoHashHex, message, and xdr cleanly", () => {
+    const uri = buildSep7PayUri({
+      destination: `  ${DEST}  `,
+      amount: "  25.00  ",
+      memoHashHex: "   ",
+      message: " \t\n ",
+    });
+    const { operation, params } = parseSep7Uri(uri);
+    assert.strictEqual(operation, "pay");
+    assert.strictEqual(params.destination, DEST);
+    assert.strictEqual(params.amount, "25");
+    assert.strictEqual(params.memo, undefined);
+    assert.strictEqual(params.memo_type, undefined);
+    assert.strictEqual(params.msg, undefined);
+
+    const model = buildPaymentQrModel({
+      destination: DEST,
+      amount: "25.00",
+      memoHashHex: "   ",
+      message: "   ",
+      xdr: "   ",
+    });
+    assert.ok(model.ok);
+    assert.strictEqual(model.operation, "pay");
+    assert.strictEqual(model.memoHashHex, undefined);
+  });
+
+  test("safely URL-encodes reserved URI characters and Unicode in message", () => {
+    const rawMsg = "  Pay? amt=10&ref=#335 + 100% — escrow  ";
+    const uri = buildSep7PayUri({ destination: DEST, amount: "10", message: rawMsg });
+    const query = uri.split("?")[1];
+    assert.ok(!query.includes(" "), "encoded query must not contain raw spaces");
+    assert.strictEqual(parseSep7Uri(uri).params.msg, rawMsg.trim());
+  });
 });

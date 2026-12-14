@@ -79,6 +79,9 @@ export function validateDestination(destination: string): string {
  */
 export function normalizeAmount(amount: string): string {
   const value = (amount ?? "").trim();
+  if (!value) {
+    throw new Error("Amount is required.");
+  }
   if (!/^\d+(\.\d+)?$/.test(value)) {
     throw new Error(`Invalid amount: "${amount}". Use a plain positive decimal such as 125.50.`);
   }
@@ -186,7 +189,8 @@ export function buildSep7PayUri(details: PaymentRequestDetails): string {
   const destination = validateDestination(details.destination);
   const amount = normalizeAmount(details.amount);
   const asset = validateAsset(details.assetCode, details.assetIssuer);
-  const memo = details.memoHashHex ? memoHashHexToBase64(details.memoHashHex) : undefined;
+  const trimmedMemoHash = details.memoHashHex?.trim();
+  const memo = trimmedMemoHash ? memoHashHexToBase64(trimmedMemoHash) : undefined;
   const msg = validateMessage(details.message);
 
   const query = encodeParams([
@@ -284,14 +288,16 @@ export interface PaymentQrInput extends PaymentRequestDetails {
  */
 export function buildPaymentQrModel(input: PaymentQrInput): PaymentQrModel {
   try {
-    const isTx = Boolean(input.xdr);
+    const trimmedXdr = input.xdr?.trim();
+    const isTx = Boolean(trimmedXdr);
     // In tx mode the destination/asset are display-only (the envelope is authoritative),
     // so an escrow contract address (C...) is allowed and the issuer is not required.
     const destination = isTx ? validateDisplayAddress(input.destination) : validateDestination(input.destination);
     const amount = normalizeAmount(input.amount);
     const asset = isTx ? validateAssetCodeOnly(input.assetCode) : validateAsset(input.assetCode, input.assetIssuer);
-    const memoHashHex = input.memoHashHex
-      ? input.memoHashHex.trim().replace(/^0x/i, "").toLowerCase()
+    const trimmedMemoHash = input.memoHashHex?.trim();
+    const memoHashHex = trimmedMemoHash
+      ? trimmedMemoHash.replace(/^0x/i, "").toLowerCase()
       : undefined;
     if (memoHashHex) memoHashHexToBase64(memoHashHex);
 
@@ -299,11 +305,11 @@ export function buildPaymentQrModel(input: PaymentQrInput): PaymentQrModel {
     const uri =
       operation === "tx"
         ? buildSep7TxUri({
-            xdr: input.xdr as string,
+            xdr: trimmedXdr as string,
             message: input.message,
             networkPassphrase: input.networkPassphrase,
           })
-        : buildSep7PayUri(input);
+        : buildSep7PayUri({ ...input, memoHashHex });
 
     if (uri.length > MAX_QR_PAYLOAD_LENGTH) {
       return {
