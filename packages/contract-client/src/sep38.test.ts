@@ -1,6 +1,11 @@
 import assert from "node:assert";
 import { test, describe } from "node:test";
 import {
+  DEFAULT_SEP38_TIMEOUT_MS,
+  Sep38AbortError,
+  Sep38NetworkError,
+  Sep38RequestError,
+  Sep38TimeoutError,
   discoverAnchorQuoteServer,
   getAnchorExchangeQuote,
   parseAnchorQuoteServerFromToml,
@@ -382,6 +387,313 @@ describe("getAnchorExchangeQuote", () => {
         fetch: response(JSON.stringify([])).fetch,
       }),
       /must be a JSON object/
+    );
+  });
+});
+
+describe("SEP-38 HTTP timeout, AbortSignal, and typed transport errors", () => {
+  test("exports the 10_000ms default timeout and always passes an AbortSignal to fetch", async () => {
+    assert.strictEqual(DEFAULT_SEP38_TIMEOUT_MS, 10_000);
+    const { fetch, calls } = mockFetch((url) =>
+      url.includes("stellar.toml")
+        ? { body: toml }
+        : { body: JSON.stringify(pricePayload) }
+    );
+
+    const quote = await getAnchorExchangeQuote(
+      "anchor.test",
+      "iso4217:USD",
+      usdc,
+      "102.00",
+      { fetch }
+    );
+
+    assert.strictEqual(quote.buyAmount, "100.00");
+    assert.strictEqual(calls.length, 2);
+    assert.ok(calls[0].init?.signal instanceof AbortSignal);
+    assert.ok(calls[1].init?.signal instanceof AbortSignal);
+    assert.strictEqual(calls[0].init?.signal.aborted, false);
+    assert.strictEqual(calls[1].init?.signal.aborted, false);
+  });
+
+  test("rejects invalid timeoutMs values before invoking fetch", async () => {
+    const { fetch, calls } = mockFetch(() => ({ body: toml }));
+
+    for (const badTimeout of [0, -1, -500, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await assert.rejects(
+        discoverAnchorQuoteServer("anchor.test", {
+          fetch,
+          timeoutMs: badTimeout,
+        }),
+        RangeError
+      );
+      await assert.rejects(
+        getAnchorExchangeQuote("anchor.test", "iso4217:USD", usdc, "10", {
+          fetch,
+          timeoutMs: badTimeout,
+        }),
+        RangeError
+      );
+    }
+
+    assert.strictEqual(calls.length, 0);
+  });
+
+  test("aborts a stalled stellar.toml discovery request with Sep38TimeoutError", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const stallingFetch = (async (_input: FetchInput, init?: FetchInit) => {
+      observedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", {
+        fetch: stallingFetch,
+        timeoutMs: 25,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38TimeoutError);
+        assert.ok(error instanceof Sep38RequestError);
+        assert.strictEqual(error.kind, "timeout");
+        assert.strictEqual(error.timeoutMs, 25);
+        assert.strictEqual(
+          error.url,
+          "https://anchor.test/.well-known/stellar.toml"
+        );
+        assert.match(error.message, /timed out after 25ms/);
+        return true;
+      }
+    );
+
+    assert.strictEqual(observedSignal?.aborted, true);
+  });
+
+  test("aborts a stalled /price quote request with Sep38TimeoutError", async () => {
+    let priceSignal: AbortSignal | undefined;
+    const fetchImpl = (async (input: FetchInput, init?: FetchInit) => {
+      const url = input instanceof URL ? input.toString() : String(input);
+      if (url.includes("stellar.toml")) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          text: async () => toml,
+        } as Response;
+      }
+      priceSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {
+        // Intentionally never resolves, simulating a hung server/fetch
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      getAnchorExchangeQuote("anchor.test", "iso4217:USD", usdc, "50", {
+        fetch: fetchImpl,
+        timeoutMs: 25,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38TimeoutError);
+        assert.strictEqual(error.kind, "timeout");
+        assert.strictEqual(error.timeoutMs, 25);
+        assert.ok(error.url.startsWith("https://quotes.anchor.test/sep38/price?"));
+        return true;
+      }
+    );
+
+    assert.strictEqual(priceSignal?.aborted, true);
+  });
+
+  test("aborts a stalled response.text() body read when timeoutMs expires", async () => {
+    const fetchImpl = (async () => {
+      return {
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: () => new Promise<string>(() => {}),
+      } as Response;
+    }) as typeof fetch;
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", {
+        fetch: fetchImpl,
+        timeoutMs: 25,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38TimeoutError);
+        assert.strictEqual(error.kind, "timeout");
+        assert.strictEqual(error.timeoutMs, 25);
+        return true;
+      }
+    );
+  });
+
+  test("throws Sep38AbortError immediately when caller signal is already aborted", async () => {
+    const caller = new AbortController();
+    const reason = new Error("user navigated away");
+    caller.abort(reason);
+
+    const { fetch, calls } = mockFetch(() => ({ body: toml }));
+
+    await assert.rejects(
+      getAnchorExchangeQuote("anchor.test", "iso4217:USD", usdc, "10", {
+        fetch,
+        signal: caller.signal,
+        timeoutMs: 5_000,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38AbortError);
+        assert.ok(error instanceof Sep38RequestError);
+        assert.strictEqual(error.kind, "aborted");
+        assert.strictEqual(error.cause, reason);
+        assert.match(error.message, /was aborted: user navigated away/);
+        return true;
+      }
+    );
+
+    assert.strictEqual(calls.length, 0);
+  });
+
+  test("combines caller AbortSignal with timeoutMs and prefers Sep38AbortError on caller cancel", async () => {
+    const caller = new AbortController();
+    let observedSignal: AbortSignal | undefined;
+
+    const fetchImpl = (async (_input: FetchInput, init?: FetchInit) => {
+      observedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    }) as typeof fetch;
+
+    setTimeout(() => caller.abort("cancelled by caller"), 15);
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", {
+        fetch: fetchImpl,
+        signal: caller.signal,
+        timeoutMs: 5_000,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38AbortError);
+        assert.strictEqual(error.kind, "aborted");
+        assert.strictEqual(error.cause, "cancelled by caller");
+        assert.match(error.message, /was aborted: cancelled by caller/);
+        return true;
+      }
+    );
+
+    assert.strictEqual(observedSignal?.aborted, true);
+  });
+
+  test("fires Sep38TimeoutError when caller AbortSignal stays active", async () => {
+    const caller = new AbortController();
+
+    const fetchImpl = (async (_input: FetchInput, init?: FetchInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(init.signal?.reason ?? new Error("aborted"));
+        });
+      });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", {
+        fetch: fetchImpl,
+        signal: caller.signal,
+        timeoutMs: 25,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38TimeoutError);
+        assert.strictEqual(error.kind, "timeout");
+        assert.strictEqual(error.timeoutMs, 25);
+        return true;
+      }
+    );
+
+    assert.strictEqual(caller.signal.aborted, false);
+  });
+
+  test("stops before /price when caller signal aborts during discovery", async () => {
+    const caller = new AbortController();
+    let fetchCalls = 0;
+
+    const fetchImpl = (async () => {
+      fetchCalls += 1;
+      caller.abort("stop before price");
+      return {
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: async () => toml,
+      } as Response;
+    }) as typeof fetch;
+
+    await assert.rejects(
+      getAnchorExchangeQuote("anchor.test", "iso4217:USD", usdc, "10", {
+        fetch: fetchImpl,
+        signal: caller.signal,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38AbortError);
+        assert.strictEqual(error.kind, "aborted");
+        assert.strictEqual(
+          error.url,
+          "https://anchor.test/.well-known/stellar.toml"
+        );
+        return true;
+      }
+    );
+
+    assert.strictEqual(fetchCalls, 1);
+  });
+
+  test("wraps transport and body-read failures in typed Sep38NetworkError", async () => {
+    const dnsError = new TypeError("getaddrinfo ENOTFOUND anchor.test");
+    const failingFetch = (async () => {
+      throw dnsError;
+    }) as typeof fetch;
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", { fetch: failingFetch }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38NetworkError);
+        assert.ok(error instanceof Sep38RequestError);
+        assert.strictEqual(error.kind, "network");
+        assert.strictEqual(error.cause, dnsError);
+        assert.strictEqual(
+          error.url,
+          "https://anchor.test/.well-known/stellar.toml"
+        );
+        assert.match(error.message, /ENOTFOUND/);
+        return true;
+      }
+    );
+
+    const streamError = new Error("unexpected EOF");
+    const brokenBodyFetch = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: async (): Promise<string> => {
+          throw streamError;
+        },
+      }) as Response) as typeof fetch;
+
+    await assert.rejects(
+      discoverAnchorQuoteServer("anchor.test", { fetch: brokenBodyFetch }),
+      (error: unknown) => {
+        assert.ok(error instanceof Sep38NetworkError);
+        assert.strictEqual(error.kind, "network");
+        assert.strictEqual(error.cause, streamError);
+        assert.match(error.message, /Failed to read response.*unexpected EOF/);
+        return true;
+      }
     );
   });
 });
