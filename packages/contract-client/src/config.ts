@@ -20,12 +20,33 @@ export type NetworkPassphrase =
   | Networks.PUBLIC
   | Networks.STANDALONE;
 
+/**
+ * Structured error thrown when a network or endpoint configuration value fails
+ * validation. Extends `TypeError` for full backwards compatibility with
+ * callers that catch `TypeError`.
+ */
+export class ValidationError extends TypeError {
+  /** Configuration field that failed validation (e.g. `"rpcUrl"`, `"horizonUrl"`). */
+  readonly field: string;
+  /** Short machine-readable reason code for diagnostics. */
+  readonly reason: string;
+
+  constructor(field: string, reason: string, message: string) {
+    super(message);
+    this.name = "ValidationError";
+    this.field = field;
+    this.reason = reason;
+  }
+}
+
 /** Connection settings for one explicitly selected Stellar network. */
 export interface NetworkConfig {
   /** Selected network; this is never inferred from the RPC URL. */
   readonly network: NetworkName;
-  /** Soroban RPC endpoint. HTTP is supported for local development. */
+  /** Soroban RPC endpoint. HTTPS is required for remote hosts; HTTP is permitted for localhost. */
   readonly rpcUrl: string;
+  /** Optional Horizon API endpoint. Normalized to omit trailing slashes. */
+  readonly horizonUrl?: string;
   /** Canonical passphrase for `network`, used when building transactions. */
   readonly networkPassphrase: NetworkPassphrase;
   /** Deployed contract ID, when known or explicitly supplied by the caller. */
@@ -34,8 +55,10 @@ export interface NetworkConfig {
 
 /** Allowed network customization. The selected network and passphrase stay fixed. */
 export interface NetworkConfigOverrides {
-  /** Custom HTTP(S) RPC endpoint for this network. */
+  /** Custom HTTP(S) RPC endpoint for this network. Trailing slashes are normalized. */
   readonly rpcUrl?: string;
+  /** Optional custom HTTP(S) Horizon endpoint for this network. Trailing slashes are normalized. */
+  readonly horizonUrl?: string;
   /** Contract instance deployed on the selected network. */
   readonly contractId?: string;
 }
@@ -95,29 +118,110 @@ function isNetworkName(value: unknown): value is NetworkName {
   );
 }
 
+const LOCAL_HTTP_HOSTS = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "[::1]",
+  "0.0.0.0",
+]);
+
+function isLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return LOCAL_HTTP_HOSTS.has(lower) || lower.endsWith(".localhost");
+}
+
 /**
- * Validates an HTTP(S) Soroban endpoint without performing a network request.
+ * Validates and normalizes an `rpcUrl` or `horizonUrl` endpoint without
+ * performing a network request:
+ * - rejects non-strings, empty/whitespace-only strings, and leading/trailing spaces;
+ * - enforces `https://` for remote hosts while allowing `http://` for local
+ *   loopback hosts (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`);
+ * - strips redundant trailing slashes from the pathname while preserving query
+ *   strings and fragments.
  *
- * @internal
+ * @throws {ValidationError} If the URL is empty, malformed, or uses an insecure remote scheme.
  */
-export function validateRpcUrl(value: unknown): asserts value is string {
-  if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
-    throw new TypeError("RPC URL must be a non-empty absolute HTTP(S) URL");
+export function normalizeEndpointUrl(
+  value: unknown,
+  field: "rpcUrl" | "horizonUrl" = "rpcUrl"
+): string {
+  const label = field === "horizonUrl" ? "Horizon URL" : "RPC URL";
+  if (typeof value !== "string") {
+    throw new ValidationError(
+      field,
+      "invalid_type",
+      `${label} must be a non-empty absolute HTTP(S) URL`
+    );
+  }
+  if (value.length === 0 || value.trim().length === 0) {
+    throw new ValidationError(
+      field,
+      "empty_url",
+      `${label} cannot be empty or whitespace-only`
+    );
+  }
+  if (value.trim() !== value) {
+    throw new ValidationError(
+      field,
+      "whitespace_padding",
+      `${label} must not contain leading or trailing whitespace`
+    );
   }
 
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    throw new TypeError("RPC URL must be a non-empty absolute HTTP(S) URL");
+    throw new ValidationError(
+      field,
+      "malformed_url",
+      `${label} must be a valid absolute HTTP(S) URL`
+    );
   }
 
-  if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.hostname.length === 0
-  ) {
-    throw new TypeError("RPC URL must use HTTP or HTTPS and include a host");
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ValidationError(
+      field,
+      "unsupported_protocol",
+      `${label} must use https:// (or http:// for localhost), received '${parsed.protocol}'`
+    );
   }
+
+  if (parsed.hostname.length === 0) {
+    throw new ValidationError(
+      field,
+      "missing_host",
+      `${label} must include a valid host`
+    );
+  }
+
+  if (parsed.protocol === "http:" && !isLocalHostname(parsed.hostname)) {
+    throw new ValidationError(
+      field,
+      "insecure_remote_http",
+      `${label} must use https:// for non-local host '${parsed.hostname}'; http:// is only permitted for localhost`
+    );
+  }
+
+  const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+  return `${parsed.origin}${normalizedPath}${parsed.search}${parsed.hash}`;
+}
+
+/**
+ * Validates an HTTP(S) Soroban RPC endpoint without performing a network request.
+ *
+ * @internal
+ */
+export function validateRpcUrl(value: unknown): asserts value is string {
+  normalizeEndpointUrl(value, "rpcUrl");
+}
+
+/**
+ * Validates an HTTP(S) Horizon endpoint without performing a network request.
+ */
+export function validateHorizonUrl(value: unknown): asserts value is string {
+  normalizeEndpointUrl(value, "horizonUrl");
 }
 
 /**
@@ -125,7 +229,8 @@ export function validateRpcUrl(value: unknown): asserts value is string {
  * matching canonical Stellar passphrase.
  *
  * @param value - Candidate network configuration.
- * @throws {TypeError} If the configuration or RPC URL is malformed.
+ * @throws {ValidationError} If the RPC URL or Horizon URL is malformed.
+ * @throws {TypeError} If the configuration or contract ID is malformed.
  * @throws {RangeError} If its network identity is unsupported.
  */
 export function validateNetworkConfig(
@@ -145,6 +250,9 @@ export function validateNetworkConfig(
     );
   }
   validateRpcUrl(value.rpcUrl);
+  if (value.horizonUrl !== undefined) {
+    validateHorizonUrl(value.horizonUrl);
+  }
 
   if (
     value.contractId !== undefined &&
@@ -189,7 +297,7 @@ export function createNetworkConfig<N extends NetworkName>(
     throw new TypeError("Network overrides must be an object");
   }
   for (const key of Object.keys(overrides)) {
-    if (key !== "rpcUrl" && key !== "contractId") {
+    if (key !== "rpcUrl" && key !== "horizonUrl" && key !== "contractId") {
       throw new TypeError(
         `Network override '${key}' is not supported; select a preset to change networks`
       );
@@ -197,9 +305,13 @@ export function createNetworkConfig<N extends NetworkName>(
   }
 
   const preset = PRESETS[network];
-  const rpcUrl =
+  const rawRpcUrl =
     overrides.rpcUrl === undefined ? preset.rpcUrl : overrides.rpcUrl;
-  validateRpcUrl(rpcUrl);
+  const rpcUrl = normalizeEndpointUrl(rawRpcUrl, "rpcUrl");
+  const horizonUrl =
+    overrides.horizonUrl === undefined
+      ? preset.horizonUrl
+      : normalizeEndpointUrl(overrides.horizonUrl, "horizonUrl");
   const contractId =
     overrides.contractId === undefined
       ? preset.contractId
@@ -213,6 +325,7 @@ export function createNetworkConfig<N extends NetworkName>(
   const config = Object.freeze({
     network,
     rpcUrl,
+    ...(horizonUrl === undefined ? {} : { horizonUrl }),
     networkPassphrase: preset.networkPassphrase,
     ...(contractId === undefined ? {} : { contractId }),
   }) as NetworkConfig & { readonly network: N };
@@ -252,7 +365,7 @@ export function createClientConfig(
   return {
     contractId: selectedContractId,
     network: networkConfig.network,
-    rpcUrl: networkConfig.rpcUrl,
+    rpcUrl: normalizeEndpointUrl(networkConfig.rpcUrl, "rpcUrl"),
     networkPassphrase: networkConfig.networkPassphrase,
   };
 }

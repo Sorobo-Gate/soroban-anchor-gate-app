@@ -18,6 +18,12 @@ import {
   validateNetworkConfig,
   type NetworkName,
 } from "./index";
+import {
+  normalizeEndpointUrl,
+  validateHorizonUrl,
+  validateRpcUrl,
+  ValidationError,
+} from "./config";
 
 const expectedTestnetContractId =
   "CBIHLECKLMXYK6FPHSGGVYF6AHNFRHR3T5EIFIS3PFQDFKDQWNR25PHT";
@@ -226,5 +232,87 @@ describe("network configuration", () => {
 
     assert.doesNotThrow(() => validateClientConfig(legacyConfig));
     assert.equal(new EscrowGateClient(legacyConfig).config.network, undefined);
+  });
+
+  test("normalizes trailing slashes on rpcUrl and horizonUrl while preserving paths and queries", () => {
+    const rootSlash = createNetworkConfig("testnet", {
+      rpcUrl: "https://soroban-testnet.stellar.org/",
+      horizonUrl: "https://horizon-testnet.stellar.org///",
+    });
+    assert.equal(rootSlash.rpcUrl, "https://soroban-testnet.stellar.org");
+    assert.equal(rootSlash.horizonUrl, "https://horizon-testnet.stellar.org");
+
+    const nestedSlash = createNetworkConfig("testnet", {
+      rpcUrl: "https://rpc.example.test/soroban/rpc///?token=abc#frag",
+      horizonUrl: "http://localhost:8000/horizon/",
+    });
+    assert.equal(
+      nestedSlash.rpcUrl,
+      "https://rpc.example.test/soroban/rpc?token=abc#frag"
+    );
+    assert.equal(nestedSlash.horizonUrl, "http://localhost:8000/horizon");
+
+    const localSlash = createNetworkConfig("standalone", {
+      rpcUrl: "http://127.0.0.1:8000/",
+      horizonUrl: "http://[::1]:8000/horizon//",
+    });
+    assert.equal(localSlash.rpcUrl, "http://127.0.0.1:8000");
+    assert.equal(localSlash.horizonUrl, "http://[::1]:8000/horizon");
+
+    // createClientConfig also normalizes a hand-constructed NetworkConfig with trailing slashes.
+    const clientCfg = createClientConfig({
+      ...TESTNET,
+      rpcUrl: "https://soroban-testnet.stellar.org///",
+    });
+    assert.equal(clientCfg.rpcUrl, "https://soroban-testnet.stellar.org");
+  });
+
+  test("throws descriptive ValidationError for empty, whitespace, malformed, and remote HTTP URLs", () => {
+    const invalidCases: Array<{ url: unknown; field: "rpcUrl" | "horizonUrl"; reason: string }> = [
+      { url: "", field: "rpcUrl", reason: "empty_url" },
+      { url: "   \t\n ", field: "rpcUrl", reason: "empty_url" },
+      { url: "", field: "horizonUrl", reason: "empty_url" },
+      { url: " https://soroban-testnet.stellar.org", field: "rpcUrl", reason: "whitespace_padding" },
+      { url: "https://soroban-testnet.stellar.org ", field: "horizonUrl", reason: "whitespace_padding" },
+      { url: "not-a-url", field: "rpcUrl", reason: "malformed_url" },
+      { url: "ftp://soroban-testnet.stellar.org", field: "rpcUrl", reason: "unsupported_protocol" },
+      { url: "ws://localhost:8000", field: "horizonUrl", reason: "unsupported_protocol" },
+      { url: "http://soroban-testnet.stellar.org", field: "rpcUrl", reason: "insecure_remote_http" },
+      { url: "http://horizon.stellar.org/", field: "horizonUrl", reason: "insecure_remote_http" },
+      { url: 12345, field: "rpcUrl", reason: "invalid_type" },
+    ];
+
+    for (const tc of invalidCases) {
+      assert.throws(
+        () => normalizeEndpointUrl(tc.url, tc.field),
+        (err: unknown) => {
+          assert.ok(err instanceof ValidationError, `expected ValidationError for ${String(tc.url)}`);
+          assert.ok(err instanceof TypeError);
+          assert.equal(err.name, "ValidationError");
+          assert.equal(err.field, tc.field);
+          assert.equal(err.reason, tc.reason);
+          assert.ok(err.message.length > 0);
+          return true;
+        }
+      );
+    }
+
+    assert.throws(() => validateRpcUrl("http://remote.example.com"), ValidationError);
+    assert.throws(() => validateHorizonUrl("http://remote.example.com"), ValidationError);
+    assert.throws(
+      () =>
+        createNetworkConfig("testnet", {
+          horizonUrl: "http://remote-horizon.example.com",
+        }),
+      ValidationError
+    );
+    assert.throws(
+      () =>
+        validateNetworkConfig({
+          ...TESTNET,
+          horizonUrl: "   ",
+        }),
+      ValidationError
+    );
   });
 });
