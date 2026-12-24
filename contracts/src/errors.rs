@@ -69,6 +69,13 @@ pub enum EscrowError {
     InvalidExtension = 46,
     /// An internal storage collection was read out of bounds, indicating corrupted state.
     StorageCorrupted = 47,
+    // Emergency pause, minimum amount floor and lock duration bounds
+    /// New escrow creation was attempted while the emergency pause is active.
+    ContractPaused = 48,
+    /// The escrow amount is below the configured per-token minimum.
+    BelowMinimumAmount = 49,
+    /// Lock duration bounds are invalid or the requested duration is outside them.
+    InvalidLockDurationBounds = 50,
     // Arbiter dispute quorum voting (Issue 43)
     /// The configured arbiter quorum is empty, has duplicate arbiters, or its
     /// threshold is outside 1..=M.

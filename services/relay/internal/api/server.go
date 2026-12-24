@@ -534,7 +534,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.relayStore != nil {
-		var err error
 		if filteredState != "" {
 			events, total = s.relayStore.ListByStatus(filteredState, limit, offset)
 		} else if token != "" {

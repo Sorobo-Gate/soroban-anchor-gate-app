@@ -4298,6 +4298,33 @@ fn test_kyc_attestation_end_to_end() {
     client.init(&admin, &treasury, &0);
     env.ledger().with_mut(|l| l.timestamp = 1_700_000_100);
 
+    let timestamp = 1_700_000_000u64;
+    env.ledger().with_mut(|l| l.timestamp = timestamp);
+
+    // Deterministic Ed25519 key pair from a fixed seed.
+    let secret_bytes = [42u8; 32];
+    let signing_key = SigningKey::from_bytes(&secret_bytes);
+    let oracle_pk = signing_key.verifying_key().to_bytes();
+    let oracle_pubkey_bytes = BytesN::from_array(&env, &oracle_pk);
+    let profile_hash = BytesN::from_array(&env, &[1u8; 32]);
+
+    client.register_kyc_oracle(&admin, &oracle_pubkey_bytes, &true);
+
+    // Contract message: profile_hash (32 bytes) || timestamp as little-endian u64.
+    let mut msg_arr = [0u8; 40];
+    msg_arr[..32].copy_from_slice(&profile_hash.to_array());
+    msg_arr[32..].copy_from_slice(&timestamp.to_le_bytes());
+    let signature = signing_key.sign(&msg_arr).to_bytes();
+    let signature_bytes = BytesN::from_array(&env, &signature);
+
+    let attestation = client.try_verify_kyc_attestation(
+        &payer,
+        &profile_hash,
+        &timestamp,
+        &signature_bytes,
+        &oracle_pubkey_bytes,
+    );
+    assert!(attestation.is_ok(), "valid attestation should succeed");
     // Deterministic Ed25519 test vector over profile_hash || attested_at (LE u64).
     let oracle_pubkey: [u8; 32] = [
         221, 43, 124, 216, 32, 27, 187, 89, 198, 117, 174, 27, 102, 107, 13, 188, 35, 230, 43, 237,
@@ -4369,11 +4396,20 @@ fn test_kyc_attestation_end_to_end() {
     assert_eq!(stored.oracle_pubkey, oracle_pubkey_bytes);
     assert_eq!(stored.attested_at, timestamp);
 
+    // A tampered message signature must be rejected.
+    let mut tampered_msg = msg_arr;
+    tampered_msg[39] ^= 0x01;
+    let tampered_sig = signing_key.sign(&tampered_msg).to_bytes();
+    let tampered_sig_bytes = BytesN::from_array(&env, &tampered_sig);
     // A signature over a different timestamp must be rejected.
     let tampered = client.try_verify_kyc_attestation(
         &payer,
         &profile_hash,
         &(timestamp + 1),
+        &tampered_sig_bytes,
+        &oracle_pubkey_bytes,
+    );
+    assert!(tampered.is_err(), "tampered signature should fail");
         &signature,
         &oracle_pubkey_bytes,
     );
@@ -4400,7 +4436,6 @@ fn test_kyc_attestation_end_to_end() {
     assert_eq!(stored.oracle_pubkey, oracle_pubkey_bytes);
     assert_eq!(stored.attested_at, timestamp);
 }
-
 #[test]
 fn test_swap_route_authorization_and_isolation() {
     let env = Env::default();
@@ -4506,6 +4541,111 @@ fn test_anchor_stake_cross_token_drain_and_slash_guards_blocked() {
     let returned = client.anchor_unstake(&anchor, &fake_token.address);
     assert_eq!(returned, 2_000);
     assert_eq!(fake_token.balance(&anchor), 5_000);
+}
+
+// --- Treasury rotation (propose-and-accept) ---
+
+#[test]
+fn test_propose_treasury_requires_admin() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, admin, treasury, _, _, _, _, _) = setup_test_env(&env, 0);
+    client.init(&admin, &treasury, &200);
+
+    let outsider = Address::generate(&env);
+    let new_treasury = Address::generate(&env);
+
+    let res = client.try_propose_treasury(&outsider, &new_treasury);
+    assert_eq!(res, Err(Ok(EscrowError::Unauthorized)));
+    assert_eq!(client.get_treasury(), treasury);
+}
+
+#[test]
+fn test_propose_treasury_uninitialized_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, admin, _, _, _, _, _, _) = setup_test_env(&env, 0);
+    let new_treasury = Address::generate(&env);
+
+    let res = client.try_propose_treasury(&admin, &new_treasury);
+    assert_eq!(res, Err(Ok(EscrowError::NotInitialized)));
+}
+
+#[test]
+fn test_propose_treasury_does_not_update_treasury_until_accepted() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, admin, treasury, _, _, _, _, _) = setup_test_env(&env, 0);
+    client.init(&admin, &treasury, &200);
+
+    let new_treasury = Address::generate(&env);
+    assert!(client.try_propose_treasury(&admin, &new_treasury).is_ok());
+
+    // Proposal alone must not change the active treasury.
+    assert_eq!(client.get_treasury(), treasury);
+
+    assert!(client.try_accept_treasury(&new_treasury).is_ok());
+    assert_eq!(client.get_treasury(), new_treasury);
+}
+
+#[test]
+fn test_accept_treasury_mismatched_acceptor_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, admin, treasury, _, _, _, _, _) = setup_test_env(&env, 0);
+    client.init(&admin, &treasury, &200);
+
+    let new_treasury = Address::generate(&env);
+    let attacker = Address::generate(&env);
+    client.propose_treasury(&admin, &new_treasury);
+
+    // A different address cannot accept the pending proposal.
+    let res = client.try_accept_treasury(&attacker);
+    assert_eq!(res, Err(Ok(EscrowError::Unauthorized)));
+    assert_eq!(client.get_treasury(), treasury);
+}
+
+#[test]
+fn test_accept_treasury_without_proposal_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, _, admin, treasury, _, _, _, _, _) = setup_test_env(&env, 0);
+    client.init(&admin, &treasury, &200);
+
+    let random = Address::generate(&env);
+    let res = client.try_accept_treasury(&random);
+    assert_eq!(res, Err(Ok(EscrowError::Unauthorized)));
+    assert_eq!(client.get_treasury(), treasury);
+}
+
+#[test]
+fn test_accept_treasury_clears_pending_proposal() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (client, contract_id, admin, treasury, _, _, _, _, _) = setup_test_env(&env, 0);
+    client.init(&admin, &treasury, &200);
+
+    let new_treasury = Address::generate(&env);
+    client.propose_treasury(&admin, &new_treasury);
+    client.accept_treasury(&new_treasury);
+
+    env.as_contract(&contract_id, || {
+        assert!(!env
+            .storage()
+            .instance()
+            .has(&DataKey::PendingTreasury(new_treasury.clone())));
+    });
+
+    // Replaying acceptance after the proposal was consumed must fail.
+    let res = client.try_accept_treasury(&new_treasury);
+    assert_eq!(res, Err(Ok(EscrowError::Unauthorized)));
+    assert_eq!(client.get_treasury(), new_treasury);
 }
 
 // ── Issue #54: Merkle-proof membership for restricted beneficiary whitelists ──

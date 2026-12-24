@@ -268,6 +268,8 @@ impl EscrowGate {
     /// Circuit-breaker guard for new escrow creation (Issue 46). Refunds,
     /// releases, and other exits deliberately do not call this so emergency
     /// refunds remain operational while paused.
+    /// Validates a requested escrow lock duration against the configured
+    /// bounds. A bound of `0` disables that side of the check.
     /// Lock-duration bounds guard: rejects durations outside the
     /// admin-configured minimum/maximum (a stored bound of 0 disables that
     /// side), matching `set_lock_duration_bounds`.
@@ -282,6 +284,11 @@ impl EscrowGate {
             .instance()
             .get(&DataKey::MaxLockDuration)
             .unwrap_or(0);
+        if min_secs > 0 && lock_duration < min_secs {
+            return Err(EscrowError::InvalidLockDurationBounds);
+        }
+        if max_secs > 0 && lock_duration > max_secs {
+            return Err(EscrowError::InvalidLockDurationBounds);
         if (min_secs > 0 && lock_duration < min_secs) || (max_secs > 0 && lock_duration > max_secs)
         {
             return Err(EscrowError::InvalidExtension);
@@ -4052,6 +4059,71 @@ impl EscrowGate {
             .ok_or(EscrowError::NotInitialized)
     }
 
+    /// Step 1: Propose a new treasury address. Requires admin authorization.
+    /// The active treasury is not changed until the proposed address accepts.
+    pub fn propose_treasury(
+        env: Env,
+        caller: Address,
+        new_treasury: Address,
+    ) -> Result<(), EscrowError> {
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
+
+        caller.require_auth();
+        if !Self::check_is_admin(&env, &caller) {
+            return Err(EscrowError::Unauthorized);
+        }
+
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingTreasury(new_treasury.clone()), &true);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_EXTEND_TTL_THRESHOLD, INSTANCE_EXTEND_TTL_AMOUNT);
+
+        env.events().publish(
+            (Symbol::new(&env, "treasury_proposed"), caller),
+            new_treasury,
+        );
+        Ok(())
+    }
+
+    /// Step 2: Accept a pending treasury proposal. Requires authorization from the
+    /// proposed treasury address itself, and only then updates `DataKey::Treasury`.
+    pub fn accept_treasury(env: Env, new_treasury: Address) -> Result<(), EscrowError> {
+        if !env.storage().instance().has(&DataKey::Admin) {
+            return Err(EscrowError::NotInitialized);
+        }
+
+        new_treasury.require_auth();
+
+        let pending_key = DataKey::PendingTreasury(new_treasury.clone());
+        if !env.storage().instance().has(&pending_key) {
+            return Err(EscrowError::Unauthorized);
+        }
+
+        let previous: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Treasury)
+            .ok_or(EscrowError::NotInitialized)?;
+
+        env.storage()
+            .instance()
+            .set(&DataKey::Treasury, &new_treasury);
+        env.storage().instance().remove(&pending_key);
+        env.storage()
+            .instance()
+            .extend_ttl(INSTANCE_EXTEND_TTL_THRESHOLD, INSTANCE_EXTEND_TTL_AMOUNT);
+
+        env.events().publish(
+            (Symbol::new(&env, "treasury_accepted"), new_treasury),
+            previous,
+        );
+        Ok(())
+    }
+
     pub fn get_fee_bps(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::FeeBps).unwrap_or(0)
     }
@@ -4548,6 +4620,7 @@ impl EscrowGate {
             return Err(EscrowError::Unauthorized);
         }
         if min_amount < 0 {
+            return Err(EscrowError::InvalidDisbursementAmount);
             return Err(EscrowError::InvalidBps);
             return Err(EscrowError::InvalidVolumeLimit);
         }

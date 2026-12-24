@@ -148,6 +148,8 @@ pub struct ArbiterVoteState {
 pub enum DataKey {
     Admin,
     Treasury,
+    /// Pending treasury rotation proposal keyed by the proposed address.
+    PendingTreasury(Address),
     FeeBps,
     EscrowCounter,
     EscrowStatusCount(EscrowStatus),
@@ -205,6 +207,7 @@ pub enum DataKey {
     EmergencyPauseState,
     // Minimum escrow amount floor per token (Issue 266)
     MinTokenAmount(Address),
+    // Escrow lock duration bounds
     MinLockDuration,
     MaxLockDuration,
     // Arbiter dispute quorum voting (Issue 43)
