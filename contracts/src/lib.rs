@@ -198,28 +198,6 @@ impl EscrowGate {
         Ok(())
     }
 
-    /// Enforces admin-configured minimum/maximum escrow lock duration bounds.
-    /// A bound of zero disables that side of the check.
-    fn validate_lock_duration(env: &Env, lock_duration: u64) -> Result<(), EscrowError> {
-        let min_secs: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MinLockDuration)
-            .unwrap_or(0);
-        let max_secs: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MaxLockDuration)
-            .unwrap_or(0);
-        if min_secs > 0 && lock_duration < min_secs {
-            return Err(EscrowError::InvalidLockDurationBounds);
-        }
-        if max_secs > 0 && lock_duration > max_secs {
-            return Err(EscrowError::InvalidLockDurationBounds);
-        }
-        Ok(())
-    }
-
     fn check_is_admin(env: &Env, account: &Address) -> bool {
         if let Some(primary_admin) = env
             .storage()
@@ -4583,9 +4561,7 @@ impl EscrowGate {
             return Err(EscrowError::Unauthorized);
         }
         if min_amount < 0 {
-            return Err(EscrowError::InvalidDisbursementAmount);
-            return Err(EscrowError::InvalidBps);
-            return Err(EscrowError::InvalidVolumeLimit);
+            return Err(EscrowError::InvalidMinAmount);
         }
         env.storage()
             .instance()

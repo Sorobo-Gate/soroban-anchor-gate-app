@@ -213,6 +213,10 @@ pub enum DataKey {
     // Arbiter dispute quorum voting (Issue 43)
     ArbiterQuorum(u64),
     ArbiterVotes(u64),
+    // Timelocked platform fee configuration
+    FeeConfig,
+    // Milestone-based escrow disbursements (Issue 45)
+    EscrowMilestones(u64),
 }
 
 /// Emergency circuit-breaker state (Issue 46).
