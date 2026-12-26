@@ -232,6 +232,7 @@ func (s *EventSubscriber) persistCheckpoint(target uint32) error {
 	}
 	s.lastCheckpointLedger = target
 	s.lastCheckpointAt = time.Now()
+	s.metrics.SetProcessedLedger(target)
 	return nil
 }
 
