@@ -27,8 +27,14 @@ import { createHash } from "crypto";
 import { parseHashlockBytes, verifyPreimageMatchesHashlock } from "./crypto";
 import { createEscrowEventIterator } from "./events";
 import type { EscrowEvent, WatchEscrowOptions } from "./events";
-import { validateNetworkConfig, validateRpcUrl } from "./config";
+import { validateHorizonUrl, validateNetworkConfig, validateRpcUrl } from "./config";
 import type { NetworkName } from "./config";
+import {
+  assertContractId,
+  assertPositiveStroops,
+  isValidStellarAddress,
+  ValidationError,
+} from "./validation";
 import {
   calculateStreamTotalAmount,
   decodeEscrowStream,
@@ -1593,3 +1599,4 @@ export * from "./batch";
 export * from "./wallets";
 export * from "./budget";
 export * from "./split";
+export * from "./validation";

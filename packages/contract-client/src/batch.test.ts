@@ -294,8 +294,8 @@ describe("decodeTransactionXDR", () => {
     assert.equal(testnet.sequence, mainnet.sequence);
     assert.equal(testnet.operations.length, mainnet.operations.length);
     assert.notEqual(
-      testnet.hash().toString("hex"),
-      mainnet.hash().toString("hex")
+      Buffer.from(testnet.hash()).toString("hex"),
+      Buffer.from(mainnet.hash()).toString("hex")
     );
   });
 });
