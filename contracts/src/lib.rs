@@ -1188,7 +1188,6 @@ impl EscrowGate {
 
         if min_secs > 0 && max_secs > 0 && min_secs > max_secs {
             return Err(EscrowError::InvalidBps);
-            return Err(EscrowError::InvalidExtension);
         }
 
         env.storage()
