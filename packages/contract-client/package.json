@@ -20,6 +20,9 @@
   "dependencies": {
     "@stellar/stellar-sdk": "^17.2.0"
   },
+  "overrides": {
+    "axios": ">=1.23.0"
+  },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "tsup": "^8.5.1",

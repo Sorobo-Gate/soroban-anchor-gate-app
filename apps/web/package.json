@@ -29,6 +29,9 @@
     "react-dom": "19.2.8",
     "source-map-js": "^1.2.2"
   },
+  "overrides": {
+    "axios": ">=1.23.0"
+  },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4",
