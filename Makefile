@@ -28,8 +28,8 @@ WASM_OUT_DIR := contracts/target/wasm32-unknown-unknown/release
 WASM_BASE := soroban_anchor_escrow
 
 define sha256_file
-( command -v sha256sum >/dev/null 2>&1 && sha256sum "$(1)" | cut -d' ' -f1 ) || \
-( command -v shasum >/dev/null 2>&1 && shasum -a 256 "$(1)" | cut -d' ' -f1 ) || \
+{ command -v sha256sum >/dev/null 2>&1 && sha256sum "$(1)" | cut -d' ' -f1; } || \
+{ command -v shasum >/dev/null 2>&1 && shasum -a 256 "$(1)" | cut -d' ' -f1; } || \
 openssl dgst -sha256 "$(1)" | awk '{print $$NF}'
 endef
 
