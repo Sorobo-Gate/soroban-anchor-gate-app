@@ -22,8 +22,8 @@ build-contracts:
 optimize-contracts:
 	cd contracts && $(MAKE) build-optimized
 
-# Assert the release and optimized WASM artifacts respect Stellar's 64 KB code ceiling
-WASM_MAX_BYTES ?= 65536
+# Assert the release and optimized WASM artifacts respect Stellar's 128 KB code ceiling
+WASM_MAX_BYTES ?= 131072
 WASM_OUT_DIR := contracts/target/wasm32-unknown-unknown/release
 WASM_BASE := soroban_anchor_escrow
 
