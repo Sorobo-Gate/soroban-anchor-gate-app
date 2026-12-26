@@ -213,9 +213,6 @@ pub enum DataKey {
     // Arbiter dispute quorum voting (Issue 43)
     ArbiterQuorum(u64),
     ArbiterVotes(u64),
-    // Admin-configurable escrow lock duration bounds
-    MinLockDuration,
-    MaxLockDuration,
 }
 
 /// Emergency circuit-breaker state (Issue 46).
