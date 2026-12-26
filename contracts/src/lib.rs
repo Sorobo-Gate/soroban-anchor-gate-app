@@ -10,11 +10,8 @@ use crate::errors::EscrowError;
 use crate::types::{
     AnchorStake, ArbiterQuorum, ArbiterVoteState, ContractSummary, DataKey, DisbursementCommitment,
     EmergencyPauseState, EscrowEntry, EscrowInitParams, EscrowRecord, EscrowStatus, EscrowStream,
-    EscrowTerms, KycAttestation, SettlementProposal, SwapRoute, VolumeTracker, WhitelistProposal,
-    AnchorStake, ContractSummary, DataKey, DisbursementCommitment, EmergencyPauseState,
-    EscrowEntry, EscrowInitParams, EscrowRecord, EscrowStatus, EscrowStream, EscrowTerms,
-    FeeConfig, KycAttestation, Milestone, MilestoneStatus, SettlementProposal, SwapRoute,
-    VolumeTracker, WhitelistProposal,
+    EscrowTerms, FeeConfig, KycAttestation, Milestone, MilestoneStatus, SettlementProposal,
+    SwapRoute, VolumeTracker, WhitelistProposal,
 };
 use soroban_sdk::{
     contract, contractclient, contractimpl, panic_with_error, symbol_short, token, xdr::ToXdr,
@@ -215,12 +212,6 @@ impl EscrowGate {
             .get(&DataKey::MaxLockDuration)
             .unwrap_or(0);
         if min_secs > 0 && lock_duration < min_secs {
-            return Err(EscrowError::InvalidExtension);
-        }
-        if max_secs > 0 && lock_duration > max_secs {
-            return Err(EscrowError::InvalidExtension);
-
-        if min_secs > 0 && lock_duration < min_secs {
             return Err(EscrowError::InvalidLockDurationBounds);
         }
         if max_secs > 0 && lock_duration > max_secs {
@@ -268,34 +259,6 @@ impl EscrowGate {
     /// Circuit-breaker guard for new escrow creation (Issue 46). Refunds,
     /// releases, and other exits deliberately do not call this so emergency
     /// refunds remain operational while paused.
-    /// Validates a requested escrow lock duration against the configured
-    /// bounds. A bound of `0` disables that side of the check.
-    /// Lock-duration bounds guard: rejects durations outside the
-    /// admin-configured minimum/maximum (a stored bound of 0 disables that
-    /// side), matching `set_lock_duration_bounds`.
-    fn validate_lock_duration(env: &Env, lock_duration: u64) -> Result<(), EscrowError> {
-        let min_secs: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MinLockDuration)
-            .unwrap_or(0);
-        let max_secs: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::MaxLockDuration)
-            .unwrap_or(0);
-        if min_secs > 0 && lock_duration < min_secs {
-            return Err(EscrowError::InvalidLockDurationBounds);
-        }
-        if max_secs > 0 && lock_duration > max_secs {
-            return Err(EscrowError::InvalidLockDurationBounds);
-        if (min_secs > 0 && lock_duration < min_secs) || (max_secs > 0 && lock_duration > max_secs)
-        {
-            return Err(EscrowError::InvalidExtension);
-        }
-        Ok(())
-    }
-
     fn ensure_not_paused(env: &Env) -> Result<(), EscrowError> {
         if Self::emergency_pause_state(env).paused {
             return Err(EscrowError::InvalidStatus);

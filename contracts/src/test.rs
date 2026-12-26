@@ -4324,68 +4324,6 @@ fn test_kyc_attestation_end_to_end() {
         &signature_bytes,
         &oracle_pubkey_bytes,
     );
-    assert!(attestation.is_ok(), "valid attestation should succeed");
-    // Deterministic Ed25519 test vector over profile_hash || attested_at (LE u64).
-    let oracle_pubkey: [u8; 32] = [
-        221, 43, 124, 216, 32, 27, 187, 89, 198, 117, 174, 27, 102, 107, 13, 188, 35, 230, 43, 237,
-        97, 7, 136, 238, 222, 75, 161, 230, 98, 71, 220, 120,
-    ];
-    let signature_bytes: [u8; 64] = [
-        43, 235, 114, 21, 39, 167, 86, 5, 229, 93, 43, 240, 177, 246, 196, 109, 89, 22, 132, 68,
-        90, 235, 119, 33, 133, 38, 44, 211, 110, 232, 75, 9, 213, 232, 5, 195, 56, 37, 253, 36,
-        126, 55, 33, 126, 155, 111, 87, 97, 192, 202, 184, 213, 218, 246, 246, 98, 6, 248, 175,
-        113, 217, 46, 124, 6,
-    ];
-    let oracle_pubkey_bytes = BytesN::from_array(&env, &oracle_pubkey);
-    let signature = BytesN::from_array(&env, &signature_bytes);
-    let profile_hash = BytesN::from_array(&env, &[1u8; 32]);
-    let timestamp = 1_700_000_000u64;
-    env.ledger().with_mut(|l| l.timestamp = timestamp + 1_000);
-
-    client.register_kyc_oracle(&admin, &oracle_pubkey_bytes, &true);
-
-    let attestation = client.try_verify_kyc_attestation(
-    // Fixed Ed25519 test vector over profile_hash [1; 32] || attested_at (LE).
-    let oracle_pubkey_bytes = BytesN::from_array(
-        &env,
-        &[
-            77, 117, 193, 143, 180, 72, 236, 193, 178, 144, 165, 110, 246, 43, 227, 33, 250, 27,
-            245, 80, 95, 243, 100, 248, 86, 87, 148, 3, 115, 164, 247, 15,
-        ],
-    );
-    let profile_hash = BytesN::from_array(&env, &[1u8; 32]);
-    let timestamp = 1_700_000_000u64;
-    let signature = BytesN::from_array(
-        &env,
-        &[
-            115, 219, 55, 163, 86, 199, 36, 234, 34, 131, 117, 151, 35, 28, 248, 137, 48, 27, 28,
-            82, 176, 61, 3, 58, 233, 183, 47, 9, 82, 23, 174, 175, 142, 25, 14, 249, 254, 157, 119,
-            74, 121, 50, 122, 232, 31, 23, 203, 199, 249, 53, 226, 16, 207, 169, 132, 60, 155, 79,
-            139, 216, 243, 181, 187, 14,
-        ],
-    );
-
-    env.ledger().with_mut(|l| l.timestamp = timestamp + 100);
-
-    env.ledger().with_mut(|l| l.timestamp = timestamp + 10);
-
-    // A tampered signature is rejected before an attestation is stored.
-    let tampered_sig = BytesN::from_array(
-        &env,
-        &[
-            114, 219, 55, 163, 86, 199, 36, 234, 34, 131, 117, 151, 35, 28, 248, 137, 48, 27, 28,
-            82, 176, 61, 3, 58, 233, 183, 47, 9, 82, 23, 174, 175, 142, 25, 14, 249, 254, 157, 119,
-            74, 121, 50, 122, 232, 31, 23, 203, 199, 249, 53, 226, 16, 207, 169, 132, 60, 155, 79,
-            139, 216, 243, 181, 187, 14,
-        ],
-    );
-    let tampered_attestation = client.try_verify_kyc_attestation(
-        &payer,
-        &profile_hash,
-        &timestamp,
-        &tampered_sig,
-        &oracle_pubkey_bytes,
-    );
     assert!(
         attestation.is_ok(),
         "try_verify_kyc_attestation should succeed with genuine Ed25519 signature"
@@ -4410,32 +4348,8 @@ fn test_kyc_attestation_end_to_end() {
         &oracle_pubkey_bytes,
     );
     assert!(tampered.is_err(), "tampered signature should fail");
-        &signature,
-        &oracle_pubkey_bytes,
-    );
-    assert!(tampered.is_err());
-        tampered_attestation.is_err(),
-        "try_verify_kyc_attestation should fail with tampered signature"
-    );
-
-    // Submit the genuine signed attestation to the contract for verification.
-    let attestation = client.try_verify_kyc_attestation(
-        &payer,
-        &profile_hash,
-        &timestamp,
-        &bad_signature,
-        &oracle_pubkey_bytes,
-    );
-    assert!(
-        attestation.is_ok(),
-        "try_verify_kyc_attestation should succeed with genuine Ed25519 signature"
-    );
-
-    let stored = client.get_kyc_attestation(&payer);
-    assert_eq!(stored.profile_hash, profile_hash);
-    assert_eq!(stored.oracle_pubkey, oracle_pubkey_bytes);
-    assert_eq!(stored.attested_at, timestamp);
 }
+
 #[test]
 fn test_swap_route_authorization_and_isolation() {
     let env = Env::default();
@@ -7278,11 +7192,6 @@ fn setup_arbiter_escrow<'a>(
     amount: i128,
     arbiters: &Vec<Address>,
     threshold: u32,
-// ── Native TTL extension and archival protection ─────────────────────────────
-
-fn setup_initialized_escrow<'a>(
-    env: &'a Env,
-    initial_balance: i128,
 ) -> (
     EscrowGateClient<'a>,
     Address,
@@ -7572,6 +7481,17 @@ fn test_arbiter_quorum_distributes_only_once() {
     assert_eq!(token_client.balance(&payer), 5_000);
     assert_eq!(token_client.balance(&beneficiary), 5_000);
     assert_eq!(token_client.balance(&contract_id), 0);
+}
+
+fn setup_initialized_escrow<'a>(
+    env: &'a Env,
+    initial_balance: i128,
+) -> (
+    EscrowGateClient<'a>,
+    Address,
+    Address,
+    Address,
+    Address,
     TokenClient<'a>,
 ) {
     let (client, contract_id, admin, treasury, payer, beneficiary, _, token_client, _) =
