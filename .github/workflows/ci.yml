@@ -51,11 +51,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/stellar" --version
 
-      - name: Optimize Contract WASM and Verify Size Limits
-        run: make optimize-contracts verify-contracts
-
       - name: Verify Reproducible Build Hash
         run: make reproducible-contracts-build
+
+      - name: Optimize Contract WASM and Verify Size Limits
+        run: make optimize-contracts verify-contracts
 
       - name: Upload WASM SHA-256 Checksums
         uses: actions/upload-artifact@v4
