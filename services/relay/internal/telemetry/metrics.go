@@ -66,8 +66,10 @@ type Metrics struct {
 	anchorPayout     *prometheus.HistogramVec
 	rpcFailover      *prometheus.CounterVec
 
-	outboxPending prometheus.Gauge
-	wsClients     prometheus.Gauge
+	outboxPending   prometheus.Gauge
+	wsClients       prometheus.Gauge
+	processedLedger prometheus.Gauge
+	networkLedger   prometheus.Gauge
 
 	authMu    sync.RWMutex
 	authToken string
@@ -124,6 +126,16 @@ func NewMetrics() *Metrics {
 		Help: "Current number of WebSocket clients connected to the relay hub.",
 	})
 
+	processedLedger := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "relay_last_processed_ledger",
+		Help: "Ledger cursor up to which the relay has polled for events.",
+	})
+
+	networkLedger := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "relay_latest_network_ledger",
+		Help: "Latest ledger reported by the Soroban RPC node.",
+	})
+
 	registry.MustRegister(
 		processedLedger,
 		networkLedger,
@@ -149,6 +161,8 @@ func NewMetrics() *Metrics {
 		rpcFailover:      rpcFailover,
 		outboxPending:    outboxPending,
 		wsClients:        wsClients,
+		processedLedger:  processedLedger,
+		networkLedger:    networkLedger,
 		authToken:        strings.TrimSpace(os.Getenv(MetricsAuthTokenEnv)),
 	}
 }
