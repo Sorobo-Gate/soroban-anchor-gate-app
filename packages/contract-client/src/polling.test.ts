@@ -156,6 +156,7 @@ describe("pollTransactionStatus", () => {
         signal: controller.signal,
         timeoutMs: 60_000,
         initialDelayMs: 60_000,
+        maxDelayMs: 60_000,
       });
 
       // Let the first poll resolve and the backoff timer be scheduled.
