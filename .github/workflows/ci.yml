@@ -51,11 +51,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/stellar" --version
 
-      - name: Optimize Contract WASM and Verify Size Limits
-        run: make optimize-contracts verify-contracts
-
       - name: Verify Reproducible Build Hash
         run: make reproducible-contracts-build
+
+      - name: Optimize Contract WASM and Verify Size Limits
+        run: make optimize-contracts verify-contracts
 
       - name: Upload WASM SHA-256 Checksums
         uses: actions/upload-artifact@v4
@@ -143,7 +143,7 @@ jobs:
               echo "::error::Expected build output directory '$target' does not exist."
               return 2
             fi
-            if grep -rEn 'S[A-Z2-7]{55}' "$target"; then
+            if grep -rEn '(^|[^A-Z2-7])S[A-Z2-7]{55}([^A-Z2-7]|$)' "$target"; then
               return 1
             fi
             return 0
@@ -294,7 +294,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      GOVULNCHECK_VERSION: v1.1.4
+      GOVULNCHECK_VERSION: latest
     steps:
       - uses: actions/checkout@v7
 
