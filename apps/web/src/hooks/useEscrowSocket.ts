@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { notifyEscrowResolution } from "../lib/notifications";
 
 /**
  * Real-time escrow state synchronisation with the Go relay WebSocket hub
@@ -251,6 +252,8 @@ export class EscrowSocketClient {
   private retryHandle: unknown = null;
   private attempt = 0;
   private stopped = true;
+  /** Bumped on every start/stop so a stale retry timer can never reconnect. */
+  private generation = 0;
   private readonly opts: EscrowSocketClientOptions;
 
   constructor(options: EscrowSocketClientOptions) {
@@ -268,11 +271,13 @@ export class EscrowSocketClient {
     if (!this.stopped) return;
     this.stopped = false;
     this.attempt = 0;
+    this.generation += 1;
     this.connect();
   }
 
   stop(): void {
     this.stopped = true;
+    this.generation += 1;
     this.clearRetry();
     const socket = this.socket;
     this.socket = null;
@@ -365,7 +370,9 @@ export class EscrowSocketClient {
     this.attempt += 1;
     this.emit("reconnecting", delayMs);
     const schedule = this.opts.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+    const generation = this.generation;
     this.retryHandle = schedule(() => {
+      if (this.stopped || generation !== this.generation) return;
       this.retryHandle = null;
       this.connect();
     }, delayMs);
@@ -443,6 +450,12 @@ export function useEscrowSocket(
         createSocket,
         onUpdate: (update) => {
           applyEscrowUpdateToCache(queryClient, update);
+          // Notify on confirmed/disbursed resolutions; never blocks the update.
+          try {
+            notifyEscrowResolution(update.escrow_id, update.status);
+          } catch {
+            // notification errors must not interrupt escrow updates
+          }
           setState((s) => ({ ...s, lastUpdate: update }));
           onUpdateRef.current?.(update);
         },

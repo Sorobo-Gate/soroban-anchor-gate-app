@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -100,10 +101,10 @@ export function paginateEscrows(rows: EscrowRow[], page: number, pageSize: numbe
 
 export function escrowRowsToCsv(rows: EscrowRow[]): string {
   const header = "ID,Recipient,Token,Amount,Status,Created At";
-  const escape = (value: string): string =>
-    value.includes(",") || value.includes('"') || value.includes("\n")
-      ? `"${value.replace(/"/g, '""')}"`
-      : value;
+  const escape = (value: string): string => {
+    const safe = /^[\t\r\n]|^\s*[=+\-@]/.test(value) ? "'" + value : value;
+    return /[",\r\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+  };
   const lines = [
     header,
     ...rows.map(
@@ -111,7 +112,7 @@ export function escrowRowsToCsv(rows: EscrowRow[]): string {
         `${escape(row.id)},${escape(row.recipient)},${escape(row.token)},${row.amount},${escape(row.status)},${escape(row.createdAt)}`
     ),
   ];
-  return lines.join("\n");
+  return lines.join("\r\n");
 }
 
 export function downloadCsv(content: string, filename: string): void {
@@ -275,7 +276,15 @@ export function EscrowTable({ data = [], pageSize: initialPageSize = 10 }: Escro
             <tbody className="divide-y divide-border">
               {currentRows.map((row) => (
                 <tr key={row.id} className="hover:bg-muted/50">
-                  <td className="px-4 py-3 font-mono text-xs text-foreground">{row.id}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-foreground">
+                    <Link
+                      href={`/escrow/${row.id}`}
+                      aria-label={`View escrow ${row.id}`}
+                      className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                    >
+                      {row.id}
+                    </Link>
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-foreground">
                     {row.recipient.slice(0, 6)}...{row.recipient.slice(-4)}
                   </td>

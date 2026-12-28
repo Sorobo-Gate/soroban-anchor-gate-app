@@ -56,6 +56,18 @@ export const ESCROW_CONTRACT_ERRORS: Record<number, { name: string; explanation:
   36: { name: "InsufficientStake", explanation: "The anchor does not have enough staked collateral to cover this operation." },
   37: { name: "StakeCooldownNotMet", explanation: "The 14-day collateral cooldown period has not elapsed yet." },
   38: { name: "NoStakeFound", explanation: "No active collateral stake record exists for this anchor." },
+  39: { name: "DuplicateEscrowId", explanation: "The same escrow ID appears more than once in a batch request." },
+  40: { name: "InvalidOracleRate", explanation: "The rate oracle returned a zero or negative execution rate." },
+  41: { name: "InvalidCommittedRate", explanation: "A committed FX rate was supplied but is zero or negative." },
+  42: { name: "ZeroAddress", explanation: "A required address argument is the all-zero placeholder address." },
+  43: { name: "BeneficiaryUnchanged", explanation: "The new beneficiary is identical to the current beneficiary." },
+  44: { name: "InvalidStreamParams", explanation: "A payment stream was created with a non-positive rate or zero duration." },
+  45: { name: "StreamTerminated", explanation: "The payment stream has already been terminated." },
+  46: { name: "InvalidExtension", explanation: "An unlock-time extension of zero seconds was requested." },
+  47: { name: "StorageCorrupted", explanation: "An internal storage collection was read out of bounds, indicating corrupted state." },
+  48: { name: "InvalidArbiterQuorum", explanation: "The arbiter quorum configuration is invalid: the list must be non-empty and unique, with a threshold between 1 and the number of arbiters." },
+  49: { name: "DuplicateArbiterVote", explanation: "This arbiter has already voted on the dispute." },
+  50: { name: "ArbiterQuorumNotFound", explanation: "No arbiter quorum is configured for this escrow dispute." },
 };
 
 /** Explanations for Soroban host error categories (`Error(<Type>, <Code>)`). */
@@ -314,35 +326,79 @@ export function SimulationModal({ open, state, actionLabel, onConfirm, onCancel,
   const descId = React.useId();
   const dialogRef = React.useRef<HTMLDivElement>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
+  const wasOpenRef = React.useRef(false);
+  const onCancelRef = React.useRef(onCancel);
   const primaryRef = React.useRef<HTMLButtonElement>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
+
+  const restoreFocus = React.useCallback(() => {
+    const target = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (target && target.isConnected !== false && typeof target.focus === "function") {
+      target.focus();
+    }
+  }, []);
+
+  React.useEffect(() => {
     if (!open) {
-      previousFocusRef.current?.focus();
-      previousFocusRef.current = null;
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        restoreFocus();
+      }
       return;
     }
-    if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
-      previousFocusRef.current = document.activeElement;
+
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      if (
+        active &&
+        active !== document.body &&
+        typeof (active as HTMLElement).focus === "function" &&
+        !dialogRef.current?.contains(active)
+      ) {
+        previousFocusRef.current = active as HTMLElement;
+      }
     }
+
     const target = state.phase === "ready" ? primaryRef.current : cancelRef.current;
     target?.focus();
-  }, [open, state.phase]);
+  }, [open, state.phase, restoreFocus]);
+
+  React.useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        restoreFocus();
+      }
+    };
+  }, [restoreFocus]);
 
   React.useEffect(() => {
     if (!open) return;
+    const handled = new WeakSet<KeyboardEvent>();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (handled.has(e)) return;
+      handled.add(e);
+      if (e.key === "Escape" || e.key === "Esc") {
         e.preventDefault();
-        onCancel();
+        e.stopPropagation();
+        onCancelRef.current();
         return;
       }
       trapDialogFocus(dialogRef.current, e);
     };
+    document.addEventListener("keydown", onKey);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onCancel]);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
   if (!open) return null;
 
