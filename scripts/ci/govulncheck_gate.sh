@@ -33,16 +33,18 @@ if ! command -v govulncheck > /dev/null 2>&1; then
 fi
 
 report="$(mktemp)"
-trap 'rm -f "$report"' EXIT
+errlog="$(mktemp)"
+trap 'rm -f "$report" "$errlog"' EXIT
 
 echo "Scanning $MODULE_DIR with $(govulncheck -version 2>/dev/null |
   head -1 || echo govulncheck)"
 
 # govulncheck exits 3 when it finds something, which is not an error here: the
 # baseline comparison below decides the verdict.
-(cd "$MODULE_DIR" && govulncheck -format=json ./...) > "$report" 2>/dev/null
+(cd "$MODULE_DIR" && govulncheck -format=json ./...) > "$report" 2> "$errlog"
 scan_status=$?
 if [ "$scan_status" -ne 0 ] && [ "$scan_status" -ne 3 ]; then
+  cat "$errlog" >&2
   echo "::error::govulncheck failed to run (exit $scan_status)." >&2
   exit 1
 fi
