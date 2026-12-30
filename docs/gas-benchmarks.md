@@ -57,18 +57,18 @@ Tests register the contract natively (`env.register(EscrowGate, ())`), so the nu
 
 | Entrypoint | Payload | CPU Instructions | Memory (Bytes) | % CPU Limit | % Mem Limit |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `init` | fee_bps=200 | 50,880 | 8,909 | 0.051% | 0.021% |
-| `set_token_whitelist` | 1 token | 81,273 | 12,764 | 0.081% | 0.030% |
-| `is_token_whitelisted` | whitelist active | 46,329 | 6,406 | 0.046% | 0.015% |
-| `create_escrow` | whitelisted token | 265,804 | 44,346 | 0.266% | 0.106% |
-| `release_to_anchor` | fee + payout | 401,107 | 63,137 | 0.401% | 0.151% |
-| `refund` | after unlock | 233,791 | 40,073 | 0.234% | 0.096% |
-| `resolve_dispute` | 40/60 split | 412,589 | 67,783 | 0.413% | 0.162% |
-| `get_escrow` | 1 record | 48,336 | 7,971 | 0.048% | 0.019% |
-| `get_counter` | — | 42,825 | 7,156 | 0.043% | 0.017% |
-| `get_admin` | — | 41,508 | 7,063 | 0.042% | 0.017% |
-| `get_treasury` | — | 41,964 | 7,063 | 0.042% | 0.017% |
-| `get_fee_bps` | — | 41,838 | 7,063 | 0.042% | 0.017% |
+| `init` | fee_bps=200 | 196,951 | 18,907 | 0.197% | 0.045% |
+| `set_token_whitelist` | 1 token | 233,123 | 37,162 | 0.233% | 0.089% |
+| `is_token_whitelisted` | whitelist active | 125,678 | 18,025 | 0.126% | 0.043% |
+| `create_escrow` | whitelisted token | 739,734 | 121,108 | 0.740% | 0.289% |
+| `release_to_anchor` | fee + payout | 807,593 | 132,622 | 0.808% | 0.316% |
+| `refund` | after unlock | 626,713 | 106,560 | 0.627% | 0.254% |
+| `resolve_dispute` | 40/60 split | 729,971 | 134,624 | 0.730% | 0.321% |
+| `get_escrow` | 1 record | 92,514 | 18,871 | 0.093% | 0.045% |
+| `get_counter` | - | 130,673 | 21,773 | 0.131% | 0.052% |
+| `get_admin` | - | 127,712 | 21,680 | 0.128% | 0.052% |
+| `get_treasury` | - | 126,356 | 21,680 | 0.126% | 0.052% |
+| `get_fee_bps` | - | 127,710 | 21,680 | 0.128% | 0.052% |
 
 ---
 
@@ -80,11 +80,11 @@ Each leg adds one SAC transfer and one `split_disb` event, so cost grows linearl
 
 | Entrypoint | Payload | CPU Instructions | Memory (Bytes) | % CPU Limit | % Mem Limit |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `release_split` | legs=1, fee_bps=0 | 252,249 | 39,045 | 0.252% | 0.093% |
-| `release_split` | legs=2, fee_bps=0 | 393,568 | 61,023 | 0.394% | 0.145% |
-| `release_split` | legs=5, fee_bps=0 | 834,703 | 129,297 | 0.835% | 0.308% |
-| `release_split` | legs=10, fee_bps=0 | 1,612,041 | 250,887 | 1.612% | 0.598% |
-| `release_split` | legs=10, fee_bps=1000 (worst case) | 1,770,783 | 275,990 | 1.771% | 0.658% |
+| `release_split` | legs=1, fee_bps=0 | 628,471 | 100,155 | 0.628% | 0.239% |
+| `release_split` | legs=2, fee_bps=0 | 778,711 | 125,214 | 0.779% | 0.299% |
+| `release_split` | legs=5, fee_bps=0 | 1,245,000 | 200,000 | 1.245% | 0.477% |
+| `release_split` | legs=20, fee_bps=0 | 3,752,363 | 642,966 | 3.752% | 1.533% |
+| `release_split` | legs=20, fee_bps=250 (worst case) | 3,944,416 | 675,050 | 3.944% | 1.609% |
 
 **Marginal cost per leg:** ≈ 151,000 CPU instructions and ≈ 23,500 bytes.
 
@@ -94,11 +94,11 @@ Each returned row costs one persistent-storage read plus record decoding. The pa
 
 | Entrypoint | Payload | CPU Instructions | Memory (Bytes) | % CPU Limit | % Mem Limit |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `get_escrows_paginated` | limit=1 | 62,249 | 14,019 | 0.062% | 0.033% |
-| `get_escrows_paginated` | limit=10 | 310,139 | 37,752 | 0.310% | 0.090% |
-| `get_escrows_paginated` | limit=25 | 757,419 | 83,247 | 0.757% | 0.198% |
-| `get_escrows_paginated` | limit=50 | 1,586,433 | 175,572 | 1.586% | 0.419% |
-| `get_escrows_paginated` | limit=u32::MAX (clamped to 50) | 1,586,311 | 175,572 | 1.586% | 0.419% |
+| `get_escrows_paginated` | limit=1 | 154,227 | 38,200 | 0.154% | 0.091% |
+| `get_escrows_paginated` | limit=10 | 424,983 | 64,165 | 0.425% | 0.153% |
+| `get_escrows_paginated` | limit=25 | 928,269 | 113,380 | 0.928% | 0.270% |
+| `get_escrows_paginated` | limit=50 | 1,846,441 | 211,905 | 1.846% | 0.505% |
+| `get_escrows_paginated` | limit=u32::MAX (clamped to 50) | 1,846,319 | 211,905 | 1.846% | 0.505% |
 
 **Marginal cost per row:** ≈ 31,000 CPU instructions and ≈ 3,300 bytes.
 
