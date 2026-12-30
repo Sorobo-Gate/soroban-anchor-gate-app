@@ -99,7 +99,7 @@ describe("buildUnsignedXDR", () => {
     );
   });
 
-  test("honors explicit fee, timeout, memo, and empty args", () => {
+  test("honors explicit fee, timeout, and empty args", () => {
     const decoded = decodeTransactionXDR(
       buildUnsignedXDR(
         invocation({
@@ -107,20 +107,13 @@ describe("buildUnsignedXDR", () => {
           args: [],
           fee: "250",
           timeoutSeconds: 120,
-          memo: "batch-1",
         })
       ),
       TESTNET_PASSPHRASE
     );
     if (decoded instanceof FeeBumpTransaction) throw new Error("unexpected");
     assert.equal(decoded.fee, "250");
-    assert.equal(decoded.memo.type, "text");
-    const memoValue = decoded.memo.value;
-    const memoText =
-      typeof memoValue === "string"
-        ? memoValue
-        : new TextDecoder().decode(memoValue as unknown as Uint8Array);
-    assert.equal(memoText, "batch-1");
+    assert.equal(decoded.memo.type, "none");
     assert.equal(decoded.operations.length, 1);
   });
 
@@ -181,20 +174,18 @@ describe("buildUnsignedXDR", () => {
     );
   });
 
-  test("accepts the exact memo and zero-fee boundaries", () => {
+  test("accepts zero-fee boundary and rejects memos on Soroban invocations", () => {
     const decoded = decodeTransactionXDR(
-      buildUnsignedXDR(invocation({ memo: "x".repeat(28), fee: "0" })),
+      buildUnsignedXDR(invocation({ fee: "0" })),
       TESTNET_PASSPHRASE
     );
     if (decoded instanceof FeeBumpTransaction) throw new Error("unexpected");
     assert.equal(decoded.fee, "0");
-    assert.equal(decoded.memo.type, "text");
-    const memoValue = decoded.memo.value;
-    const memoText =
-      typeof memoValue === "string"
-        ? memoValue
-        : new TextDecoder().decode(memoValue as unknown as Uint8Array);
-    assert.equal(memoText, "x".repeat(28));
+    assert.equal(decoded.memo.type, "none");
+    assert.throws(
+      () => buildUnsignedXDR(invocation({ memo: "x".repeat(28), fee: "0" })),
+      /Soroban transactions cannot have a memo/
+    );
   });
 
   test("rejects fractional, negative, and non-numeric inputs", () => {
